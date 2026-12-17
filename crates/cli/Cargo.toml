@@ -8,4 +8,7 @@ clap = { version = "4", features = ["derive"] }
 applist-core = { path = "../core" }
 serde_json = "1"
 fuzzy-matcher = "0.3.7"
-viuer = { version = "0.13.0", features = ["print-file"] }
+viuer = { version = "0.13.0", default-features = false, features = ["print-file"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+resvg = "0.51.0"
+crossterm = { version = "0.29", default-features = false }

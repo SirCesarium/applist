@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use freedesktop_icons::{default_theme_gtk, lookup};
+use infer::get_from_path;
 
 const SIZES: [u16; 7] = [256, 128, 64, 48, 32, 24, 16];
 
@@ -10,7 +11,7 @@ fn current_theme() -> String {
 
 /// Returns true when the file is a raster image according to its magic bytes.
 pub fn is_raster_image(path: &Path) -> bool {
-    infer::get_from_path(path)
+    get_from_path(path)
         .ok()
         .flatten()
         .is_some_and(|kind| kind.mime_type().starts_with("image/"))

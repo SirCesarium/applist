@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsString;
+use std::iter;
 use std::path::{Path, PathBuf};
 
 use freedesktop_desktop_entry::Iter;
@@ -68,7 +69,7 @@ pub fn search_dirs() -> Vec<PathBuf> {
 fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
     let prefix = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 
-    Iter::new(std::iter::once(dir.to_path_buf()))
+    Iter::new(iter::once(dir.to_path_buf()))
         .filter(|path| {
             !path
                 .file_name()

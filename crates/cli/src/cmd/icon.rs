@@ -3,7 +3,7 @@ use std::process::{Command, ExitCode};
 
 use applist_core::desktop::{is_raster_image, resolve_icon, resolve_raster_icon};
 use clap::Args;
-use viuer::{KittySupport, print_from_file};
+use viuer::{Config, KittySupport, get_kitty_support, is_iterm_supported, print_from_file};
 
 use crate::cmd::find_app;
 
@@ -18,7 +18,7 @@ pub struct Icon {
 }
 
 fn protocol_supported() -> bool {
-    viuer::is_iterm_supported() || viuer::get_kitty_support() != KittySupport::None
+    is_iterm_supported() || get_kitty_support() != KittySupport::None
 }
 
 fn open_external(path: &Path) -> ExitCode {
@@ -63,7 +63,7 @@ impl Icon {
             return open_external(&path);
         }
 
-        let config = viuer::Config {
+        let config = Config {
             width: Some(16),
             absolute_offset: false,
             ..Default::default()

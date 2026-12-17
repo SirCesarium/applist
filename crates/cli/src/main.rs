@@ -1,4 +1,5 @@
 mod cmd;
+mod pretty;
 
 use clap::Parser;
 

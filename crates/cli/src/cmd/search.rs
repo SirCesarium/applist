@@ -2,6 +2,7 @@ use applist_core::desktop::{applications, DesktopEntry};
 use clap::Args;
 use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
+use serde_json::to_string_pretty;
 
 #[derive(Args)]
 pub struct Search {
@@ -44,7 +45,7 @@ impl Search {
 
         if self.json {
             let entries: Vec<_> = matches.into_iter().map(|(_, entry)| entry).collect();
-            let output = serde_json::to_string_pretty(&entries).expect("serialize applications");
+            let output = to_string_pretty(&entries).expect("serialize applications");
             println!("{output}");
             return;
         }

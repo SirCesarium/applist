@@ -3,6 +3,8 @@ mod info;
 mod list;
 mod search;
 
+use std::process::{self, ExitCode};
+
 use applist_core::desktop::{DesktopEntry, applications};
 use clap::Subcommand;
 
@@ -17,20 +19,17 @@ pub enum Commands {
 impl Commands {
     pub fn run(self) {
         let code = match self {
-            Commands::List(cmd) => {
-                cmd.run();
-                std::process::ExitCode::SUCCESS
-            }
+            Commands::List(cmd) => cmd.run(),
             Commands::Info(cmd) => cmd.run(),
             Commands::Search(cmd) => {
                 cmd.run();
-                std::process::ExitCode::SUCCESS
+                ExitCode::SUCCESS
             }
             Commands::Icon(cmd) => cmd.run(),
         };
 
-        if code != std::process::ExitCode::SUCCESS {
-            std::process::exit(1);
+        if code != ExitCode::SUCCESS {
+            process::exit(1);
         }
     }
 }

@@ -1,7 +1,9 @@
 use std::process::ExitCode;
 
+
 use applist_core::desktop::resolve_icon;
 use clap::Args;
+use serde_json::to_string_pretty;
 
 use crate::cmd::find_app;
 
@@ -26,7 +28,7 @@ impl Info {
         };
 
         if self.json {
-            let output = serde_json::to_string_pretty(&app).expect("serialize application");
+            let output = to_string_pretty(&app).expect("serialize application");
             println!("{output}");
             return ExitCode::SUCCESS;
         }

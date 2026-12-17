@@ -1,7 +1,11 @@
 use std::path::Path;
+use std::process::ExitCode;
 
 use applist_core::desktop::{applications, applications_in_dir};
 use clap::Args;
+use serde_json::to_string_pretty;
+
+use crate::pretty::print_apps;
 
 #[derive(Args)]
 pub struct List {
@@ -19,10 +23,14 @@ pub struct List {
     /// Include Hidden and NoDisplay entries
     #[arg(long)]
     show_hidden: bool,
+
+    /// Print one aligned line per app: name, id, source, kind, path
+    #[arg(short, long)]
+    quiet: bool,
 }
 
 impl List {
-    pub fn run(self) {
+    pub fn run(self) -> ExitCode {
         let apps = match &self.dir {
             Some(dir) => applications_in_dir(Path::new(dir)),
             None => applications(),
@@ -41,13 +49,39 @@ impl List {
             .collect();
 
         if self.json {
-            let output = serde_json::to_string_pretty(&apps).expect("serialize applications");
+            let output = to_string_pretty(&apps).expect("serialize applications");
             println!("{output}");
-            return;
+            return ExitCode::SUCCESS;
         }
 
-        for app in apps {
-            println!("{}", app.name.as_deref().unwrap_or("Unnamed"));
+        if self.quiet {
+            let name_width = apps
+                .iter()
+                .map(|app| app.name.as_deref().unwrap_or("Unnamed").chars().count())
+                .max()
+                .unwrap_or(0);
+            let id_width = apps.iter().map(|app| app.id.chars().count()).max().unwrap_or(0);
+            let source_width = apps
+                .iter()
+                .map(|app| app.source.chars().count())
+                .max()
+                .unwrap_or(0);
+            let kind_width = apps.iter().map(|app| app.kind.chars().count()).max().unwrap_or(0);
+
+            for app in &apps {
+                println!(
+                    "{:<name_width$}  {:<id_width$}  {:<source_width$}  {:<kind_width$}  {}",
+                    app.name.as_deref().unwrap_or("Unnamed"),
+                    app.id,
+                    app.source,
+                    app.kind,
+                    app.path.display()
+                );
+            }
+
+            return ExitCode::SUCCESS;
         }
+
+        print_apps(&apps)
     }
 }
