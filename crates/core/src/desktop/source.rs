@@ -1,14 +1,8 @@
-use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use super::discovery::data_home;
-
-fn has_component(path: &Path, name: &str) -> bool {
-    path.components()
-        .any(|component| component.as_os_str() == OsStr::new(name))
-}
+use super::discovery::{data_dirs, data_home, home_dir};
 
 fn os_release_ids() -> Vec<String> {
     let Ok(content) = fs::read_to_string("/etc/os-release") else {
@@ -85,33 +79,50 @@ fn system_package_manager() -> &'static str {
     })
 }
 
+fn is_flatpak_path(path: &Path, home: Option<&Path>, data_home: Option<&Path>) -> bool {
+    path.starts_with("/var/lib/flatpak")
+        || data_home.is_some_and(|root| path.starts_with(root.join("flatpak")))
+        || home.is_some_and(|root| path.starts_with(root.join(".local/share/flatpak")))
+}
+
+fn is_snap_path(path: &Path) -> bool {
+    path.starts_with("/var/lib/snapd") || path.starts_with("/snap")
+}
+
+fn is_nix_path(path: &Path, home: Option<&Path>) -> bool {
+    path.starts_with("/nix")
+        || path.starts_with("/run/current-system")
+        || path.starts_with("/etc/profiles/per-user")
+        || home.is_some_and(|root| path.starts_with(root.join(".nix-profile")))
+}
+
 /// Returns the origin label for a .desktop file path.
 pub fn source_for_path(path: &Path) -> String {
-    if has_component(path, "flatpak") {
+    let home = home_dir();
+    let data_home = data_home();
+
+    if is_flatpak_path(path, home.as_deref(), data_home.as_deref()) {
         return "flatpak".to_string();
     }
 
-    if has_component(path, "snapd") || path.starts_with("/snap") {
+    if is_snap_path(path) {
         return "snap".to_string();
     }
 
-    if has_component(path, "nix")
-        || has_component(path, ".nix-profile")
-        || has_component(path, "nix-profile")
-        || path.starts_with("/run/current-system")
-        || path.starts_with("/etc/profiles/per-user")
-    {
+    if is_nix_path(path, home.as_deref()) {
         return "nix".to_string();
     }
 
-    if let Some(data_home) = data_home() {
-        if path.starts_with(data_home.join("applications")) {
-            return "local".to_string();
-        }
+    if data_home
+        .as_deref()
+        .is_some_and(|root| path.starts_with(root.join("applications")))
+    {
+        return "local".to_string();
     }
 
-    if path.starts_with("/usr/share/applications")
-        || path.starts_with("/usr/local/share/applications")
+    if data_dirs()
+        .iter()
+        .any(|root| path.starts_with(root.join("applications")))
     {
         return system_package_manager().to_string();
     }
