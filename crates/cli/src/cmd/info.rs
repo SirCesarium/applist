@@ -9,7 +9,7 @@ use crate::cmd::find_app;
 
 #[derive(Args)]
 pub struct Info {
-    /// Application ID, name, or substring
+    /// Desktop entry ID (use applist search to find it)
     query: String,
 
     /// Print the full entry as JSON

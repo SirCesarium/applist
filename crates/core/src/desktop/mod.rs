@@ -1,4 +1,5 @@
 pub mod discovery;
+pub mod hide;
 pub mod entry;
 pub mod icon;
 pub mod kind;
@@ -7,6 +8,7 @@ pub mod parser;
 pub mod source;
 
 pub use discovery::{applications, applications_in_dir};
+pub use hide::{hide_entry, show_entry};
 pub use entry::DesktopEntry;
 pub use icon::{is_raster_image, resolve_icon, resolve_raster_icon};
 pub use kind::kind_for;

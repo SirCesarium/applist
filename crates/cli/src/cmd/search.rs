@@ -18,7 +18,7 @@ pub struct Search {
     json: bool,
 }
 
-fn score(matcher: &SkimMatcherV2, entry: &DesktopEntry, query: &str) -> Option<i64> {
+pub(crate) fn score(matcher: &SkimMatcherV2, entry: &DesktopEntry, query: &str) -> Option<i64> {
     let candidates = [
         entry.name.as_deref(),
         Some(entry.id.as_str()),

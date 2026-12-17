@@ -9,7 +9,7 @@ use crate::cmd::find_app;
 
 #[derive(Args)]
 pub struct Icon {
-    /// Application ID, name, or substring
+    /// Desktop entry ID (use applist search to find it)
     query: String,
 
     /// Skip terminal rendering and always open the image externally

@@ -2,10 +2,17 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use applist_core::desktop::{applications, applications_in_dir};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use serde_json::to_string_pretty;
 
 use crate::pretty::print_apps;
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DisplayMode {
+    False,
+    True,
+    All,
+}
 
 #[derive(Args)]
 pub struct List {
@@ -20,9 +27,9 @@ pub struct List {
     #[arg(long, value_delimiter = ',')]
     filter: Vec<String>,
 
-    /// Include Hidden and NoDisplay entries
-    #[arg(long)]
-    show_hidden: bool,
+    /// Filter entries by NoDisplay value: false (default), true, or all
+    #[arg(long, value_enum, default_value = "false")]
+    display: DisplayMode,
 
     /// Print one aligned line per app: name, id, source, kind, path
     #[arg(short, long)]
@@ -38,7 +45,11 @@ impl List {
 
         let apps: Vec<_> = apps
             .into_iter()
-            .filter(|app| self.show_hidden || (!app.is_hidden && !app.no_display))
+            .filter(|app| match self.display {
+                DisplayMode::False => !app.is_hidden && !app.no_display,
+                DisplayMode::True => app.no_display,
+                DisplayMode::All => true,
+            })
             .filter(|app| {
                 self.filter.is_empty()
                     || self
