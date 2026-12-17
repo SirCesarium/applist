@@ -7,6 +7,7 @@ pub struct DesktopEntry {
     pub path: PathBuf,
     pub name: Option<String>,
     pub is_hidden: bool,
+    pub no_display: bool,
     pub icon: Option<String>,
     pub exec: Option<String>,
     pub try_exec: Option<String>,

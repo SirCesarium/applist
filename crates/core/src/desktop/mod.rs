@@ -1,13 +1,14 @@
 pub mod discovery;
 pub mod entry;
+pub mod icon;
 pub mod kind;
-pub mod locale;
 pub mod package;
 pub mod parser;
 pub mod source;
 
 pub use discovery::{applications, applications_in_dir};
 pub use entry::DesktopEntry;
+pub use icon::{resolve_icon, resolve_raster_icon};
 pub use kind::kind_for;
 pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;
