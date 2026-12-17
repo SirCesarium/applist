@@ -9,6 +9,33 @@ fn parse_bool(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("true")
 }
 
+fn unescape_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+
+        match chars.next() {
+            Some('s') => out.push(' '),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+
+    out
+}
+
 pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
     let file = File::open(path).ok()?;
     let reader = BufReader::new(file);
@@ -21,6 +48,7 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
     let mut hidden = false;
     let mut icon: Option<String> = None;
     let mut exec: Option<String> = None;
+    let mut try_exec: Option<String> = None;
 
     let mut exact_name: Option<String> = None;
     let mut lang_name: Option<String> = None;
@@ -66,13 +94,15 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
             icon = Some(value.to_string());
         } else if key == "Exec" {
             exec = Some(value.to_string());
+        } else if key == "TryExec" {
+            try_exec = Some(unescape_value(value));
         } else if key == "Name" {
-            fallback_name = Some(value.to_string());
+            fallback_name = Some(unescape_value(value));
         } else if let Some(rest) = key.strip_prefix("Name[").and_then(|s| s.strip_suffix(']')) {
             if full_locale.as_deref() == Some(rest) {
-                exact_name = Some(value.to_string());
+                exact_name = Some(unescape_value(value));
             } else if lang_locale.as_deref() == Some(rest) {
-                lang_name = Some(value.to_string());
+                lang_name = Some(unescape_value(value));
             }
         }
     }
@@ -89,6 +119,7 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
         is_hidden: no_display || hidden,
         icon,
         exec,
+        try_exec,
         source: String::new(),
         package_name: None,
         kind: String::new(),
