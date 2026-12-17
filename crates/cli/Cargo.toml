@@ -4,4 +4,5 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-core = { path = "../core" }
+clap = { version = "4.6.10", features = ["derive"] }
+applist-core = { path = "../core" }
