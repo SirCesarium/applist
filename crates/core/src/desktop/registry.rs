@@ -1,0 +1,202 @@
+use fuzzy_matcher::FuzzyMatcher;
+use fuzzy_matcher::skim::SkimMatcherV2;
+use thiserror::Error;
+
+use super::DesktopEntry;
+use super::discovery::applications;
+
+/// Result of looking up an application by its desktop entry ID.
+#[derive(Debug, Error)]
+pub enum LookupError {
+    #[error("empty query")]
+    EmptyQuery,
+    #[error("no application with ID '{query}'")]
+    NotFound {
+        query: String,
+        suggestions: Vec<DesktopEntry>,
+    },
+}
+
+/// Cached view over discovered applications, reusable by CLI and GUI frontends.
+#[derive(Debug, Default)]
+pub struct AppRegistry {
+    apps: Vec<DesktopEntry>,
+}
+
+impl AppRegistry {
+    /// Loads all discovered applications and resolves their packages.
+    pub fn load() -> Self {
+        Self {
+            apps: applications(),
+        }
+    }
+
+    /// Builds a registry from an already-resolved application list.
+    pub fn from_apps(apps: Vec<DesktopEntry>) -> Self {
+        Self { apps }
+    }
+
+    /// Re-scans the filesystem and replaces the cached list.
+    pub fn refresh(&mut self) {
+        self.apps = applications();
+    }
+
+    /// Borrows the cached applications.
+    pub fn apps(&self) -> &[DesktopEntry] {
+        &self.apps
+    }
+
+    /// Finds an application by exact desktop entry ID (case-insensitive).
+    pub fn find(&self, query: &str) -> Result<&DesktopEntry, LookupError> {
+        lookup(&self.apps, query)
+    }
+
+    /// Fuzzy-searches applications by name, ID and package.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<&DesktopEntry> {
+        search(&self.apps, query, limit)
+    }
+
+    /// Returns suggestions for a query that did not match an exact ID.
+    pub fn suggestions(&self, query: &str, limit: usize) -> Vec<&DesktopEntry> {
+        suggestions(&self.apps, query, limit)
+    }
+}
+
+fn score(matcher: &SkimMatcherV2, entry: &DesktopEntry, query: &str) -> Option<i64> {
+    let candidates = [
+        entry.name.as_deref(),
+        Some(entry.id.as_str()),
+        entry.package_name.as_deref(),
+    ];
+
+    candidates
+        .into_iter()
+        .flatten()
+        .filter_map(|candidate| matcher.fuzzy_match(candidate, query))
+        .max()
+}
+
+/// Ranked fuzzy search over applications.
+pub fn search<'a>(apps: &'a [DesktopEntry], query: &str, limit: usize) -> Vec<&'a DesktopEntry> {
+    let matcher = SkimMatcherV2::default().smart_case();
+    let mut matches: Vec<(i64, &DesktopEntry)> = apps
+        .iter()
+        .filter_map(|entry| score(&matcher, entry, query).map(|score| (score, entry)))
+        .collect();
+
+    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    matches.truncate(limit);
+
+    matches.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// Top fuzzy suggestions for a query.
+pub fn suggestions<'a>(
+    apps: &'a [DesktopEntry],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a DesktopEntry> {
+    search(apps, query, limit)
+}
+
+/// Resolves an exact desktop entry ID, returning suggestions on failure.
+pub fn lookup<'a>(apps: &'a [DesktopEntry], query: &str) -> Result<&'a DesktopEntry, LookupError> {
+    let needle = query.trim();
+
+    if needle.is_empty() {
+        return Err(LookupError::EmptyQuery);
+    }
+
+    if let Some(app) = apps.iter().find(|app| app.id.eq_ignore_ascii_case(needle)) {
+        return Ok(app);
+    }
+
+    let suggestions = suggestions(apps, needle, 5).into_iter().cloned().collect();
+
+    Err(LookupError::NotFound {
+        query: needle.to_string(),
+        suggestions,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{AppRegistry, LookupError};
+    use crate::desktop::DesktopEntry;
+
+    fn entry(id: &str, name: &str, package: Option<&str>) -> DesktopEntry {
+        DesktopEntry {
+            path: PathBuf::from(format!("/tmp/{id}.desktop")),
+            id: id.to_string(),
+            name: Some(name.to_string()),
+            is_hidden: false,
+            no_display: false,
+            icon: None,
+            exec: None,
+            try_exec: None,
+            source: "local".to_string(),
+            package_name: package.map(str::to_string),
+            kind: "local".to_string(),
+            overrides: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn finds_by_exact_id_case_insensitively() {
+        let registry = AppRegistry::from_apps(vec![
+            entry("org.example.App", "Example", None),
+            entry("other", "Other", None),
+        ]);
+
+        assert_eq!(
+            registry.find("ORG.EXAMPLE.APP").unwrap().id,
+            "org.example.App"
+        );
+    }
+
+    #[test]
+    fn returns_ranked_suggestions_when_not_found() {
+        let registry = AppRegistry::from_apps(vec![
+            entry("nvim", "Neovim", None),
+            entry("org.neovim.nvim", "Neovim", None),
+            entry("firefox", "Firefox", None),
+        ]);
+
+        let error = registry.find("neovim").unwrap_err();
+
+        match error {
+            LookupError::NotFound { query, suggestions } => {
+                assert_eq!(query, "neovim");
+                assert_eq!(suggestions.len(), 2);
+                assert!(
+                    suggestions
+                        .iter()
+                        .all(|app| app.name.as_deref() == Some("Neovim"))
+                );
+            }
+            LookupError::EmptyQuery => panic!("expected NotFound"),
+        }
+    }
+
+    #[test]
+    fn search_matches_names_ids_and_packages() {
+        let registry = AppRegistry::from_apps(vec![
+            entry("vim", "Vim", Some("vim")),
+            entry("firefox", "Firefox", Some("firefox")),
+        ]);
+
+        let results = registry.search("vim", 10);
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].id, "vim");
+    }
+
+    #[test]
+    fn rejects_empty_lookup() {
+        let registry = AppRegistry::default();
+
+        assert!(matches!(registry.find("  "), Err(LookupError::EmptyQuery)));
+    }
+}

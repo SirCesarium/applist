@@ -4,4 +4,4 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-applist-core = { path = "../core" }
+applist-core.workspace = true

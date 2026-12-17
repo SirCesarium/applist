@@ -1,6 +1,7 @@
 mod hide;
 mod icon;
 mod info;
+mod launch;
 mod list;
 mod search;
 mod show;
@@ -8,10 +9,9 @@ mod uninstall;
 
 use std::process::{self, ExitCode};
 
-use applist_core::desktop::{DesktopEntry, applications};
+use applist_core::desktop::{AppRegistry, DesktopEntry, LookupError};
 use clap::Subcommand;
 use console::style;
-use fuzzy_matcher::skim::SkimMatcherV2;
 
 #[derive(Subcommand)]
 pub enum Commands {
@@ -21,6 +21,7 @@ pub enum Commands {
     Icon(icon::Icon),
     Hide(hide::Hide),
     Show(show::Show),
+    Launch(launch::Launch),
     Uninstall(uninstall::Uninstall),
 }
 
@@ -36,6 +37,7 @@ impl Commands {
             Commands::Icon(cmd) => cmd.run(),
             Commands::Hide(cmd) => cmd.run(),
             Commands::Show(cmd) => cmd.run(),
+            Commands::Launch(cmd) => cmd.run(),
             Commands::Uninstall(cmd) => cmd.run(),
         };
 
@@ -46,25 +48,18 @@ impl Commands {
 }
 
 pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
-    let apps = applications();
-    let needle = query.trim();
+    let registry = AppRegistry::load();
 
-    if needle.is_empty() {
-        return Err("empty query".to_string());
+    match registry.find(query) {
+        Ok(app) => Ok(app.clone()),
+        Err(LookupError::EmptyQuery) => Err("empty query".to_string()),
+        Err(LookupError::NotFound { query, suggestions }) => {
+            Err(not_found_message(&query, &suggestions))
+        }
     }
+}
 
-    if let Some(app) = apps.iter().find(|app| app.id.eq_ignore_ascii_case(needle)) {
-        return Ok(app.clone());
-    }
-
-    let matcher = SkimMatcherV2::default().smart_case();
-    let mut matches: Vec<(i64, &DesktopEntry)> = apps
-        .iter()
-        .filter_map(|app| search::score(&matcher, app, needle).map(|score| (score, app)))
-        .collect();
-    matches.sort_by(|a, b| b.0.cmp(&a.0));
-    matches.truncate(5);
-
+fn not_found_message(needle: &str, matches: &[DesktopEntry]) -> String {
     let mut message = format!(
         "{} no application with ID {}\n",
         style("error:").red().bold(),
@@ -77,14 +72,14 @@ pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
             style("try:").bold(),
             style(format!("applist search {needle}")).cyan().bold()
         ));
-        return Err(message);
+        return message;
     }
 
     message.push_str(&format!("\n{}\n", style("did you mean:").bold()));
 
     let rows: Vec<_> = matches
         .iter()
-        .map(|(_, app)| {
+        .map(|app| {
             (
                 app.id.as_str(),
                 app.name.as_deref().unwrap_or("Unnamed"),
@@ -95,15 +90,30 @@ pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
         })
         .collect();
 
-    let id_width = rows.iter().map(|row| row.0.chars().count()).max().unwrap_or(0).max("ID".len());
-    let name_width = rows.iter().map(|row| row.1.chars().count()).max().unwrap_or(0).max("Name".len());
+    let id_width = rows
+        .iter()
+        .map(|row| row.0.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max("ID".len());
+    let name_width = rows
+        .iter()
+        .map(|row| row.1.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max("Name".len());
     let source_width = rows
         .iter()
         .map(|row| row.2.chars().count())
         .max()
         .unwrap_or(0)
         .max("Source".len());
-    let kind_width = rows.iter().map(|row| row.3.chars().count()).max().unwrap_or(0).max("Kind".len());
+    let kind_width = rows
+        .iter()
+        .map(|row| row.3.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max("Kind".len());
 
     message.push_str(&format!(
         "  {}  {}  {}  {}  {}\n",
@@ -137,5 +147,5 @@ pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
         style(format!("applist search {needle}")).cyan().bold()
     ));
 
-    Err(message)
+    message
 }

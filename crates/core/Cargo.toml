@@ -4,8 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-freedesktop-desktop-entry = { version = "0.8", default-features = false }
-freedesktop-icons = "0.4"
-infer = "0.22"
-serde = { version = "1", features = ["derive"] }
-xdg = "3"
+freedesktop-desktop-entry.workspace = true
+freedesktop-icons.workspace = true
+fuzzy-matcher.workspace = true
+image.workspace = true
+infer.workspace = true
+notify.workspace = true
+resvg.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+xdg.workspace = true

@@ -1,7 +1,12 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use freedesktop_icons::{default_theme_gtk, lookup};
+use image::ImageReader;
 use infer::get_from_path;
+use resvg::render as render_tree;
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::{Options, Resolvers, Tree};
 
 const SIZES: [u16; 7] = [256, 128, 64, 48, 32, 24, 16];
 
@@ -66,4 +71,132 @@ pub fn resolve_raster_icon(icon: &str) -> Option<PathBuf> {
     let theme = current_theme();
 
     lookup_by_size(icon, &theme, true).or(Some(resolved))
+}
+
+/// Decoded icon in row-major RGBA format, suitable for GUI toolkits.
+#[derive(Debug, Clone)]
+pub struct IconImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+fn render_svg(data: &[u8], max_size: u32) -> Option<IconImage> {
+    let tree = Tree::from_data(data, &Options::default(), &Resolvers::default()).ok()?;
+    let size = tree.size();
+    let longest = size.width().max(size.height()).max(1.0);
+    let scale = max_size.max(1) as f32 / longest;
+    let width = (size.width() * scale).ceil().max(1.0) as u32;
+    let height = (size.height() * scale).ceil().max(1.0) as u32;
+    let mut pixmap = Pixmap::new(width, height)?;
+
+    render_tree(
+        &tree,
+        Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+
+    Some(IconImage {
+        width,
+        height,
+        rgba: pixmap.take(),
+    })
+}
+
+/// Loads and decodes an icon file as RGBA, scaling it down to fit `max_size`.
+pub fn load_icon_file(path: &Path, max_size: u32) -> Option<IconImage> {
+    let max_size = max_size.max(1);
+
+    if is_raster_image(path) {
+        let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+        let image = reader.decode().ok()?;
+        let image = if image.width() > max_size || image.height() > max_size {
+            image.thumbnail(max_size, max_size)
+        } else {
+            image
+        };
+        let rgba = image.to_rgba8();
+
+        return Some(IconImage {
+            width: rgba.width(),
+            height: rgba.height(),
+            rgba: rgba.into_raw(),
+        });
+    }
+
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        return render_svg(&fs::read(path).ok()?, max_size);
+    }
+
+    None
+}
+
+/// Resolves an Icon value and decodes it as RGBA for GUI toolkits.
+pub fn load_icon(icon: &str, max_size: u32) -> Option<IconImage> {
+    let path = resolve_raster_icon(icon)?;
+
+    load_icon_file(&path, max_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    use super::load_icon_file;
+
+    fn temp_dir() -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("applist-icon-{}-{nanos}", std::process::id()));
+
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn loads_scaled_raster_icon() {
+        let dir = temp_dir();
+        let path = dir.join("icon.png");
+        let image = RgbaImage::from_pixel(128, 64, Rgba([255, 0, 0, 255]));
+        DynamicImage::ImageRgba8(image).save(&path).unwrap();
+
+        let icon = load_icon_file(&path, 32).unwrap();
+
+        assert_eq!(icon.width, 32);
+        assert_eq!(icon.height, 16);
+        assert_eq!(icon.rgba.len(), 32 * 16 * 4);
+        assert_eq!(&icon.rgba[..4], &[255, 0, 0, 255]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renders_svg_icon() {
+        let dir = temp_dir();
+        let path = dir.join("icon.svg");
+        fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="#00ff00"/></svg>"##,
+        )
+        .unwrap();
+
+        let icon = load_icon_file(&path, 32).unwrap();
+
+        assert_eq!(icon.width, 32);
+        assert_eq!(icon.height, 16);
+        assert_eq!(icon.rgba.len(), 32 * 16 * 4);
+        assert!(icon.rgba[..4][3] > 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

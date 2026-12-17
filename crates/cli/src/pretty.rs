@@ -1,14 +1,10 @@
 use std::env;
-use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use applist_core::desktop::{DesktopEntry, is_raster_image, resolve_raster_icon};
+use applist_core::desktop::{DesktopEntry, load_icon_file, resolve_raster_icon};
 use crossterm::terminal::window_size;
-use image::{DynamicImage, ImageReader, Rgba, RgbaImage, imageops};
-use resvg::render as render_tree;
-use resvg::tiny_skia::{Pixmap, Transform};
-use resvg::usvg::{Options, Resolvers, Tree};
+use image::{DynamicImage, Rgba, RgbaImage, imageops};
 use viuer::{Config, KittySupport, get_kitty_support, print};
 
 const ICON_PIXELS: u32 = 64;
@@ -35,44 +31,18 @@ fn cell_ratio() -> f64 {
     cell_height / cell_width
 }
 
-fn render_svg(path: &Path) -> Option<DynamicImage> {
-    let data = fs::read(path).ok()?;
-    let tree = Tree::from_data(&data, &Options::default(), &Resolvers::default()).ok()?;
-
-    let size = tree.size();
-    let longest = size.width().max(size.height()).max(1.0);
-    let scale = ICON_PIXELS as f32 / longest;
-    let width = (size.width() * scale).ceil().max(1.0) as u32;
-    let height = (size.height() * scale).ceil().max(1.0) as u32;
-
-    let mut pixmap = Pixmap::new(width, height)?;
-    render_tree(&tree, Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-
-    let rgba = RgbaImage::from_raw(width, height, pixmap.take())?;
+fn load_icon(path: &Path) -> Option<DynamicImage> {
+    let icon = load_icon_file(path, ICON_PIXELS)?;
+    let rgba = RgbaImage::from_raw(icon.width, icon.height, icon.rgba)?;
 
     Some(DynamicImage::ImageRgba8(rgba))
 }
 
-fn load_icon(path: &Path) -> Option<DynamicImage> {
-    if is_raster_image(path) {
-        let reader = ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-        return reader.decode().ok();
-    }
-
-    if path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-    {
-        return render_svg(path);
-    }
-
-    None
-}
-
 fn icon_canvas(image: DynamicImage, columns: usize, ratio: f64) -> DynamicImage {
     let height = ICON_PIXELS;
-    let width = ((height as f64) * (columns as f64) / ratio).round().max(1.0) as u32;
+    let width = ((height as f64) * (columns as f64) / ratio)
+        .round()
+        .max(1.0) as u32;
     let fit = width.min(height);
     let thumbnail = image.thumbnail(fit, fit);
     let mut canvas = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
