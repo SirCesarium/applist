@@ -142,6 +142,198 @@ fn snap_package(path: &Path) -> Option<String> {
     Some(snap.to_string())
 }
 
+fn strip_apk_version(package: &str) -> &str {
+    let Some((rest, revision)) = package.rsplit_once('-') else {
+        return package;
+    };
+    let digits = revision.strip_prefix('r').unwrap_or("");
+    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
+        return package;
+    }
+
+    let Some((name, version)) = rest.rsplit_once('-') else {
+        return package;
+    };
+    if version.starts_with(|ch: char| ch.is_ascii_digit()) {
+        name
+    } else {
+        package
+    }
+}
+
+fn apk_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
+    let mut map = HashMap::new();
+
+    for path in paths {
+        let Some(arg) = path_str(path) else {
+            continue;
+        };
+        let Some(output) = command_stdout("apk", &["info", "--who-owns", arg]) else {
+            continue;
+        };
+
+        for line in output.lines() {
+            let Some((file, package)) = line.split_once(" is owned by ") else {
+                continue;
+            };
+
+            map.insert(
+                PathBuf::from(file.trim()),
+                strip_apk_version(package.trim()).to_string(),
+            );
+        }
+    }
+
+    map
+}
+
+fn strip_xbps_version(package: &str) -> &str {
+    let without_revision = match package.rsplit_once('_') {
+        Some((name, revision)) if revision.chars().all(|ch| ch.is_ascii_digit()) => name,
+        _ => package,
+    };
+
+    match without_revision.rsplit_once('-') {
+        Some((name, version)) if version.starts_with(|ch: char| ch.is_ascii_digit()) => name,
+        _ => without_revision,
+    }
+}
+
+fn xbps_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
+    let mut map = HashMap::new();
+
+    for path in paths {
+        let Some(arg) = path_str(path) else {
+            continue;
+        };
+        let Some(output) = command_stdout("xbps-query", &["-o", arg]) else {
+            continue;
+        };
+
+        let mut matched = false;
+
+        for line in output.lines() {
+            let Some((package, file)) = line.split_once(": ") else {
+                continue;
+            };
+
+            matched = true;
+            map.insert(
+                PathBuf::from(file.trim()),
+                strip_xbps_version(package.trim()).to_string(),
+            );
+        }
+
+        if !matched {
+            if let Some(package) = output
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .and_then(|line| line.split_whitespace().next())
+            {
+                map.insert(path.clone(), strip_xbps_version(package).to_string());
+            }
+        }
+    }
+
+    map
+}
+
+fn strip_portage_version(atom: &str) -> String {
+    let Some((category, package)) = atom.split_once('/') else {
+        return atom.to_string();
+    };
+
+    let name = match package.rsplit_once('-') {
+        Some((name, version)) if version.starts_with(|ch: char| ch.is_ascii_digit()) => name,
+        _ => package,
+    };
+
+    format!("{category}/{name}")
+}
+
+fn parse_portage_output(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let trimmed = line.trim();
+
+        if trimmed.is_empty()
+            || trimmed.starts_with('*')
+            || trimmed.starts_with("Searching")
+        {
+            continue;
+        }
+
+        let candidate = trimmed
+            .split_whitespace()
+            .find(|token| {
+                let token = token.trim_matches(|ch: char| matches!(ch, ':' | ',' | '(' | ')'));
+                token.matches('/').count() == 1 && !token.starts_with('/')
+            })
+            .or_else(|| trimmed.split_whitespace().next())?;
+
+        let atom = candidate.trim_matches(|ch: char| matches!(ch, ':' | ',' | '(' | ')'));
+
+        if atom.contains('/') {
+            return Some(strip_portage_version(atom));
+        }
+    }
+
+    None
+}
+
+fn portage_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
+    let mut map = HashMap::new();
+
+    for path in paths {
+        let Some(arg) = path_str(path) else {
+            continue;
+        };
+
+        let package = command_stdout("qfile", &[arg])
+            .and_then(|output| parse_portage_output(&output))
+            .or_else(|| {
+                command_stdout("equery", &["belongs", arg])
+                    .and_then(|output| parse_portage_output(&output))
+            });
+
+        if let Some(package) = package {
+            map.insert(path.clone(), package);
+        }
+    }
+
+    map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_portage_output, strip_apk_version, strip_portage_version, strip_xbps_version};
+
+    #[test]
+    fn strips_package_versions() {
+        assert_eq!(strip_apk_version("busybox-1.36.1-r29"), "busybox");
+        assert_eq!(strip_apk_version("gtk+3.0-3.24.38-r1"), "gtk+3.0");
+        assert_eq!(strip_xbps_version("xbps-0.59.2_1"), "xbps");
+        assert_eq!(strip_portage_version("sys-apps/coreutils-9.4"), "sys-apps/coreutils");
+    }
+
+    #[test]
+    fn parses_portage_owner_output() {
+        let equery = " * Searching for /usr/bin/ls ...
+sys-apps/coreutils-9.4 (/usr/bin/ls)
+";
+
+        assert_eq!(
+            parse_portage_output(equery).as_deref(),
+            Some("sys-apps/coreutils")
+        );
+        assert_eq!(
+            parse_portage_output("sys-apps/coreutils: /usr/bin/ls
+").as_deref(),
+            Some("sys-apps/coreutils")
+        );
+    }
+}
+
 /// Resolves owning package names for entries in bulk, batching package queries per source.
 pub fn resolve_packages(items: &[(PathBuf, String)]) -> HashMap<PathBuf, String> {
     let mut by_source: HashMap<&str, Vec<PathBuf>> = HashMap::new();
@@ -159,7 +351,10 @@ pub fn resolve_packages(items: &[(PathBuf, String)]) -> HashMap<PathBuf, String>
         match source {
             "apt" => resolved.extend(dpkg_packages(&paths)),
             "pacman" => resolved.extend(pacman_packages(&paths)),
-            "dnf" => resolved.extend(rpm_packages(&paths)),
+            "dnf" | "zypper" => resolved.extend(rpm_packages(&paths)),
+            "apk" => resolved.extend(apk_packages(&paths)),
+            "xbps" => resolved.extend(xbps_packages(&paths)),
+            "portage" => resolved.extend(portage_packages(&paths)),
             "flatpak" => {
                 for path in paths {
                     if let Some(package) = flatpak_package(&path) {

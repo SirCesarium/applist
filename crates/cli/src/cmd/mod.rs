@@ -4,6 +4,7 @@ mod info;
 mod list;
 mod search;
 mod show;
+mod uninstall;
 
 use std::process::{self, ExitCode};
 
@@ -20,6 +21,7 @@ pub enum Commands {
     Icon(icon::Icon),
     Hide(hide::Hide),
     Show(show::Show),
+    Uninstall(uninstall::Uninstall),
 }
 
 impl Commands {
@@ -34,6 +36,7 @@ impl Commands {
             Commands::Icon(cmd) => cmd.run(),
             Commands::Hide(cmd) => cmd.run(),
             Commands::Show(cmd) => cmd.run(),
+            Commands::Uninstall(cmd) => cmd.run(),
         };
 
         if code != ExitCode::SUCCESS {
