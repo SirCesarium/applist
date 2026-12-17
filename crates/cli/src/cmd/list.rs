@@ -15,6 +15,10 @@ pub struct List {
     /// Only show entries from these sources (comma-separated)
     #[arg(long, value_delimiter = ',')]
     filter: Vec<String>,
+
+    /// Include Hidden and NoDisplay entries
+    #[arg(long)]
+    show_hidden: bool,
 }
 
 impl List {
@@ -26,6 +30,7 @@ impl List {
 
         let apps: Vec<_> = apps
             .into_iter()
+            .filter(|app| self.show_hidden || (!app.is_hidden && !app.no_display))
             .filter(|app| {
                 self.filter.is_empty()
                     || self
