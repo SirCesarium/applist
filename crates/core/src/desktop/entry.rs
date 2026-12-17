@@ -5,6 +5,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct DesktopEntry {
     pub path: PathBuf,
+    pub id: String,
     pub name: Option<String>,
     pub is_hidden: bool,
     pub no_display: bool,

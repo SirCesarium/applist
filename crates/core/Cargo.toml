@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-freedesktop-desktop-entry = { version = "0.8.4", default-features = false }
-freedesktop-icons = "0.4.0"
+freedesktop-desktop-entry = { version = "0.8", default-features = false }
+freedesktop-icons = "0.4"
+infer = "0.22"
 serde = { version = "1", features = ["derive"] }
+xdg = "3"

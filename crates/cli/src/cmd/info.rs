@@ -31,15 +31,10 @@ impl Info {
             return ExitCode::SUCCESS;
         }
 
-        let id = app
-            .path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_default();
         let icon_path = app.icon.as_deref().and_then(resolve_icon);
 
         println!("Name:       {}", app.name.as_deref().unwrap_or("Unnamed"));
-        println!("ID:         {id}");
+        println!("ID:         {}", app.id);
         println!("Path:       {}", app.path.display());
         println!("Source:     {}", app.source);
         println!("Package:    {}", app.package_name.as_deref().unwrap_or("-"));

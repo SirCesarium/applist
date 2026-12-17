@@ -35,14 +35,6 @@ impl Commands {
     }
 }
 
-fn entry_id(entry: &DesktopEntry) -> String {
-    entry
-        .path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_default()
-}
-
 pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
     let apps = applications();
     let needle = query.trim().to_lowercase();
@@ -53,7 +45,7 @@ pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
 
     let by_id: Vec<&DesktopEntry> = apps
         .iter()
-        .filter(|app| entry_id(app).eq_ignore_ascii_case(&needle))
+        .filter(|app| app.id.eq_ignore_ascii_case(&needle))
         .collect();
 
     if let Some(app) = by_id.first() {
@@ -76,7 +68,7 @@ pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
     let partial: Vec<&DesktopEntry> = apps
         .iter()
         .filter(|app| {
-            entry_id(app).to_lowercase().contains(&needle)
+            app.id.to_lowercase().contains(&needle)
                 || app
                     .name
                     .as_deref()
@@ -98,7 +90,7 @@ pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
                 message.push_str(&format!(
                     "  {}  [{}]\n",
                     app.name.as_deref().unwrap_or("Unnamed"),
-                    entry_id(app)
+                    app.id
                 ));
             }
 

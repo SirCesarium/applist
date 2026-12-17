@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use applist_core::desktop::{resolve_icon, resolve_raster_icon};
+use applist_core::desktop::{is_raster_image, resolve_icon, resolve_raster_icon};
 use clap::Args;
 use viuer::{KittySupport, print_from_file};
 
@@ -19,16 +19,6 @@ pub struct Icon {
 
 fn protocol_supported() -> bool {
     viuer::is_iterm_supported() || viuer::get_kitty_support() != KittySupport::None
-}
-
-fn is_raster(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ["png", "jpg", "jpeg", "gif", "webp"]
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(ext))
-        })
 }
 
 fn open_external(path: &Path) -> ExitCode {
@@ -69,7 +59,7 @@ impl Icon {
             return ExitCode::FAILURE;
         };
 
-        if !render || !is_raster(&path) {
+        if !render || !is_raster_image(&path) {
             return open_external(&path);
         }
 

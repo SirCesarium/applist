@@ -17,19 +17,10 @@ pub struct Search {
     json: bool,
 }
 
-fn entry_id(entry: &DesktopEntry) -> String {
-    entry
-        .path
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().to_string())
-        .unwrap_or_default()
-}
-
 fn score(matcher: &SkimMatcherV2, entry: &DesktopEntry, query: &str) -> Option<i64> {
-    let id = entry_id(entry);
     let candidates = [
         entry.name.as_deref(),
-        Some(id.as_str()),
+        Some(entry.id.as_str()),
         entry.package_name.as_deref(),
     ];
 
@@ -60,10 +51,9 @@ impl Search {
 
         for (_, entry) in matches {
             let name = entry.name.as_deref().unwrap_or("Unnamed");
-            let id = entry_id(&entry);
             println!(
-                "{name}  [{id}]  ({}/{})",
-                entry.source, entry.kind
+                "{name}  [{}]  ({}/{})",
+                entry.id, entry.source, entry.kind
             );
         }
     }

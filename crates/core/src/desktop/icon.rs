@@ -8,14 +8,28 @@ fn current_theme() -> String {
     default_theme_gtk().unwrap_or_else(|| "hicolor".to_string())
 }
 
-fn is_raster(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ["png", "jpg", "jpeg", "webp"]
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(ext))
-        })
+/// Returns true when the file is a raster image according to its magic bytes.
+pub fn is_raster_image(path: &Path) -> bool {
+    infer::get_from_path(path)
+        .ok()
+        .flatten()
+        .is_some_and(|kind| kind.mime_type().starts_with("image/"))
+}
+
+fn lookup_by_size(icon: &str, theme: &str, raster_only: bool) -> Option<PathBuf> {
+    for size in SIZES {
+        if let Some(found) = lookup(icon)
+            .with_theme(theme)
+            .with_size(size)
+            .with_cache()
+            .find()
+            .filter(|path| !raster_only || is_raster_image(path))
+        {
+            return Some(found);
+        }
+    }
+
+    None
 }
 
 /// Resolves an Icon value from a .desktop file to an image file on disk.
@@ -32,47 +46,23 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
 
     let theme = current_theme();
 
-    for size in SIZES {
-        if let Some(found) = lookup(icon)
-            .with_theme(&theme)
-            .with_size(size)
-            .with_cache()
-            .find()
-        {
-            return Some(found);
-        }
-    }
-
-    lookup(icon).with_cache().find()
+    lookup_by_size(icon, &theme, false).or_else(|| lookup(icon).with_cache().find())
 }
 
-/// Like [`resolve_icon`], but guarantees a raster image when one exists anywhere.
+/// Like [`resolve_icon`], but prefers a raster image when one exists.
 pub fn resolve_raster_icon(icon: &str) -> Option<PathBuf> {
     let resolved = resolve_icon(icon)?;
 
-    if is_raster(&resolved) {
+    if is_raster_image(&resolved) {
         return Some(resolved);
     }
 
-    let direct = Path::new(icon.trim());
-    let name = if direct.is_absolute() {
+    let icon = icon.trim();
+    if Path::new(icon).is_absolute() {
         return Some(resolved);
-    } else {
-        icon.trim()
-    };
+    }
+
     let theme = current_theme();
 
-    for size in SIZES {
-        if let Some(found) = lookup(name)
-            .with_theme(&theme)
-            .with_size(size)
-            .with_cache()
-            .find()
-            .filter(|path| is_raster(path))
-        {
-            return Some(found);
-        }
-    }
-
-    Some(resolved)
+    lookup_by_size(icon, &theme, true).or(Some(resolved))
 }

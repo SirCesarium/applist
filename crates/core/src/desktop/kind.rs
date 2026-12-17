@@ -1,29 +1,25 @@
 use std::path::Path;
 
-fn exec_program(exec: &str) -> &str {
-    let mut parts = exec.split_whitespace().peekable();
+use freedesktop_desktop_entry::DesktopEntry as FreedesktopEntry;
 
-    while let Some(part) = parts.next() {
-        if part == "env" {
-            while let Some(next) = parts.peek() {
-                if next.contains('=') {
-                    parts.next();
-                } else {
-                    break;
-                }
-            }
-        } else {
-            return part.trim_matches('"');
-        }
+fn exec_program(exec: &str) -> Option<String> {
+    let mut entry = FreedesktopEntry::from_appid(String::new());
+    entry.add_desktop_entry("Exec".to_string(), exec.to_string());
+    let args = entry.parse_exec().ok()?;
+    let mut args = args.into_iter();
+    let first = args.next()?;
+
+    if first == "env" {
+        args.find(|arg| !arg.contains('='))
+    } else {
+        Some(first)
     }
-
-    ""
 }
 
 /// Classifies how the application behind a .desktop entry is executed.
 pub fn kind_for(path: &Path, exec: Option<&str>, source: &str) -> String {
-    let program = exec.map(exec_program).unwrap_or_default();
-    let lower = program.to_lowercase();
+    let program = exec.and_then(exec_program);
+    let lower = program.as_deref().unwrap_or_default().to_lowercase();
 
     if source == "flatpak" || lower.contains("flatpak") {
         return "flatpak".to_string();

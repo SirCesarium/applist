@@ -17,6 +17,7 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
 
     Some(DesktopEntry {
         path: path.to_path_buf(),
+        id: entry.id().to_string(),
         name,
         is_hidden: entry.hidden(),
         no_display: entry.no_display(),

@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
+
+use freedesktop_desktop_entry::Iter;
+use xdg::BaseDirectories;
 
 use super::entry::DesktopEntry;
 use super::kind::kind_for;
@@ -21,16 +23,11 @@ fn non_empty_env(key: &str) -> Option<OsString> {
 }
 
 pub(super) fn data_home() -> Option<PathBuf> {
-    non_empty_env("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| home_dir().map(|home| home.join(".local/share")))
+    BaseDirectories::new().get_data_home()
 }
 
 pub(super) fn data_dirs() -> Vec<PathBuf> {
-    match non_empty_env("XDG_DATA_DIRS") {
-        Some(value) => env::split_paths(&value).collect(),
-        None => vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")],
-    }
+    BaseDirectories::new().get_data_dirs()
 }
 
 /// Directories to scan for .desktop files, highest priority first.
@@ -68,37 +65,10 @@ pub fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn collect_desktop_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-
-    for entry in entries.filter_map(Result::ok) {
-        let path = entry.path();
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-
-        if file_type.is_dir() {
-            collect_desktop_files(&path, out);
-        } else if file_type.is_file()
-            || (file_type.is_symlink()
-                && fs::metadata(&path).is_ok_and(|meta| meta.is_file()))
-        {
-            if path.extension().is_some_and(|ext| ext == "desktop") {
-                out.push(path);
-            }
-        }
-    }
-}
-
 fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
-    let mut files = Vec::new();
-    collect_desktop_files(dir, &mut files);
-    files.sort();
+    let prefix = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 
-    files
-        .into_iter()
+    Iter::new(std::iter::once(dir.to_path_buf()))
         .filter(|path| {
             !path
                 .file_name()
@@ -106,7 +76,7 @@ fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
                 .is_some_and(|name| name.starts_with("xwayland-icon-shim-"))
         })
         .filter_map(|path| {
-            let rel = path.strip_prefix(dir).ok()?;
+            let rel = path.strip_prefix(&prefix).ok()?;
             let id = rel.to_string_lossy().replace('/', "-");
 
             Some((id, path))
