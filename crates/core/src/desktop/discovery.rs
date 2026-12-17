@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsString;
+use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
 
@@ -66,16 +67,29 @@ pub fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+const XWAYLAND_SHIM_MARKER: &str = "X-XWAYLAND-ICON-SHIM=1";
+
+fn is_xwayland_shim(path: &Path) -> bool {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("xwayland-icon-shim-"))
+    {
+        return true;
+    }
+
+    fs::read_to_string(path).is_ok_and(|content| {
+        content
+            .lines()
+            .any(|line| line.trim() == XWAYLAND_SHIM_MARKER)
+    })
+}
+
 fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
     let prefix = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 
     Iter::new(iter::once(dir.to_path_buf()))
-        .filter(|path| {
-            !path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("xwayland-icon-shim-"))
-        })
+        .filter(|path| !is_xwayland_shim(path))
         .filter_map(|path| {
             let rel = path.strip_prefix(&prefix).ok()?;
             let id = rel.to_string_lossy().replace('/', "-");
