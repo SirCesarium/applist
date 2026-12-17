@@ -9,4 +9,8 @@ pub struct DesktopEntry {
     pub is_hidden: bool,
     pub icon: Option<String>,
     pub exec: Option<String>,
+    pub source: String,
+    pub package_name: Option<String>,
+    pub kind: String,
+    pub overrides: Vec<PathBuf>,
 }

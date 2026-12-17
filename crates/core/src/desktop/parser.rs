@@ -89,5 +89,9 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
         is_hidden: no_display || hidden,
         icon,
         exec,
+        source: String::new(),
+        package_name: None,
+        kind: String::new(),
+        overrides: Vec::new(),
     })
 }

@@ -1,8 +1,14 @@
 pub mod discovery;
 pub mod entry;
+pub mod kind;
 pub mod locale;
+pub mod package;
 pub mod parser;
+pub mod source;
 
-pub use discovery::applications_in_dir;
+pub use discovery::{applications, applications_in_dir};
 pub use entry::DesktopEntry;
+pub use kind::kind_for;
+pub use package::package_for_path;
 pub use parser::parse_desktop_entry;
+pub use source::source_for_path;
