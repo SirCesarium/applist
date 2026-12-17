@@ -14,6 +14,5 @@ pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|ext| ext == "desktop"))
         .filter_map(|p| parse_desktop_entry(&p))
-        .filter(|entry| entry.is_application)
         .collect()
 }

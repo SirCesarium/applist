@@ -77,13 +77,15 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
         }
     }
 
+    if entry_type.as_deref() != Some("Application") {
+        return None;
+    }
+
     let name = exact_name.or(lang_name).or(fallback_name);
-    let is_application = entry_type.as_deref() == Some("Application");
 
     Some(DesktopEntry {
         path: path.to_path_buf(),
         name,
-        is_application,
         is_hidden: no_display || hidden,
         icon,
         exec,
