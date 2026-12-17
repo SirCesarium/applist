@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use super::entry::DesktopEntry;
 use super::kind::kind_for;
-use super::package::package_for_path;
+use super::package::resolve_packages;
 use super::parser::parse_desktop_entry;
 use super::source::source_for_path;
 
-fn home_dir() -> Option<PathBuf> {
+pub(super) fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -26,7 +26,7 @@ pub(super) fn data_home() -> Option<PathBuf> {
         .or_else(|| home_dir().map(|home| home.join(".local/share")))
 }
 
-fn data_dirs() -> Vec<PathBuf> {
+pub(super) fn data_dirs() -> Vec<PathBuf> {
     match non_empty_env("XDG_DATA_DIRS") {
         Some(value) => env::split_paths(&value).collect(),
         None => vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")],
@@ -116,10 +116,23 @@ fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
 
 fn enrich_entry(mut entry: DesktopEntry, path: &Path) -> DesktopEntry {
     entry.source = source_for_path(path);
-    entry.package_name = package_for_path(path, &entry.source);
     entry.kind = kind_for(path, entry.exec.as_deref(), &entry.source);
 
     entry
+}
+
+fn finalize_entries(mut entries: Vec<DesktopEntry>) -> Vec<DesktopEntry> {
+    let items: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.path.clone(), entry.source.clone()))
+        .collect();
+    let packages = resolve_packages(&items);
+
+    for entry in &mut entries {
+        entry.package_name = packages.get(&entry.path).cloned();
+    }
+
+    entries
 }
 
 /// Scans XDG and well-known application directories, deduplicated by desktop file ID.
@@ -149,16 +162,18 @@ pub fn applications() -> Vec<DesktopEntry> {
         }
     }
 
-    apps
+    finalize_entries(apps)
 }
 
 pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
-    files_with_ids(dir)
+    let apps = files_with_ids(dir)
         .into_iter()
         .filter_map(|(_, path)| {
             let entry = parse_desktop_entry(&path)?;
 
             Some(enrich_entry(entry, &path))
         })
-        .collect()
+        .collect();
+
+    finalize_entries(apps)
 }

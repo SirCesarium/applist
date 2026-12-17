@@ -9,6 +9,6 @@ pub mod source;
 pub use discovery::{applications, applications_in_dir};
 pub use entry::DesktopEntry;
 pub use kind::kind_for;
-pub use package::package_for_path;
+pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;
 pub use source::source_for_path;
