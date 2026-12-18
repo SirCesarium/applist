@@ -1,21 +1,22 @@
+use std::collections::HashMap;
 use std::env;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use serde::Deserialize;
 use thiserror::Error;
 
 use super::discovery::{data_home, home_dir};
 use super::entry::DesktopEntry;
+use super::kind::exec_program;
 
 /// Errors produced while planning an uninstall.
 #[derive(Debug, Error)]
 pub enum UninstallError {
     #[error("could not determine the owning package for {id} ({source_name})")]
     MissingPackage { id: String, source_name: String },
-    #[error("local .desktop entries have no package manager to uninstall from")]
-    LocalEntry,
     #[error("uninstalling from source '{0}' is not supported automatically")]
     UnsupportedSource(String),
     #[error("nix entry is not backed by a /nix/store path; remove it via NixOS or home-manager")]
@@ -27,7 +28,7 @@ pub enum UninstallError {
     )]
     NixQuery,
     #[error(
-        "package is not in the current nix-env profile; remove it from NixOS, home-manager or nix profile manually"
+        "package is not in nix-env or the current nix profile; remove it from NixOS or home-manager manually"
     )]
     NixNotInProfile,
     #[error("{} not found in PATH", .0)]
@@ -88,6 +89,53 @@ fn parse_nix_store_root(path: &Path) -> Option<PathBuf> {
     Some(Path::new("/nix/store").join(first.as_os_str()))
 }
 
+#[derive(Debug, Deserialize)]
+struct NixProfileList {
+    #[serde(default)]
+    elements: HashMap<String, NixProfileElement>,
+}
+
+#[derive(Debug, Deserialize)]
+struct NixProfileElement {
+    #[serde(default, rename = "storePaths")]
+    store_paths: Vec<String>,
+}
+
+fn parse_nix_profile(output: &[u8], store_root: &Path) -> Option<(String, Vec<String>, bool)> {
+    let list: NixProfileList = serde_json::from_slice(output).ok()?;
+
+    for (name, element) in list.elements {
+        let belongs = element
+            .store_paths
+            .iter()
+            .any(|path| Path::new(path) == store_root);
+
+        if belongs {
+            return Some((
+                name.clone(),
+                vec!["profile".to_string(), "remove".to_string(), name],
+                false,
+            ));
+        }
+    }
+
+    None
+}
+
+fn nix_profile_uninstall(store_root: &Path) -> Option<(String, Vec<String>, bool)> {
+    let output = Command::new("nix")
+        .args(["profile", "list", "--json"])
+        .env("LC_ALL", "C")
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    parse_nix_profile(&output.stdout, store_root)
+}
+
 fn nix_uninstall(entry: &DesktopEntry) -> Result<(String, Vec<String>, bool), UninstallError> {
     let canonical = std::fs::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone());
     let store_root = parse_nix_store_root(&canonical).ok_or(UninstallError::NixNotStore)?;
@@ -95,32 +143,65 @@ fn nix_uninstall(entry: &DesktopEntry) -> Result<(String, Vec<String>, bool), Un
     let output = Command::new("nix-env")
         .args(["-q", "--out-path"])
         .env("LC_ALL", "C")
-        .output()
-        .map_err(UninstallError::NixEnv)?;
+        .output();
 
-    if !output.status.success() {
-        return Err(UninstallError::NixQuery);
-    }
+    if let Ok(output) = &output {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
+            for line in stdout.lines() {
+                let mut tokens = line.split_whitespace();
+                let Some(name) = tokens.next() else {
+                    continue;
+                };
+                let belongs = tokens.any(|token| Path::new(token) == store_root);
 
-    for line in stdout.lines() {
-        let mut tokens = line.split_whitespace();
-        let Some(name) = tokens.next() else {
-            continue;
-        };
-        let belongs = tokens.any(|token| Path::new(token) == store_root);
-
-        if belongs {
-            return Ok((
-                name.to_string(),
-                vec!["--uninstall".to_string(), name.to_string()],
-                false,
-            ));
+                if belongs {
+                    return Ok((
+                        name.to_string(),
+                        vec!["--uninstall".to_string(), name.to_string()],
+                        false,
+                    ));
+                }
+            }
         }
     }
 
-    Err(UninstallError::NixNotInProfile)
+    if let Some(plan) = nix_profile_uninstall(&store_root) {
+        return Ok(plan);
+    }
+
+    match output {
+        Err(source) => Err(UninstallError::NixEnv(source)),
+        Ok(output) if !output.status.success() => Err(UninstallError::NixQuery),
+        _ => Err(UninstallError::NixNotInProfile),
+    }
+}
+
+fn local_uninstall(entry: &DesktopEntry) -> UninstallPlan {
+    let mut files = vec![entry.path.clone()];
+
+    if entry.kind == "appimage" {
+        if let Some(program) = entry.exec.as_deref().and_then(exec_program) {
+            let path = PathBuf::from(program);
+
+            if path.is_absolute() && path != entry.path && path.exists() {
+                files.push(path);
+            }
+        }
+    }
+
+    let mut args = vec!["-f".to_string(), "--".to_string()];
+    args.extend(files.iter().map(|path| path.to_string_lossy().into_owned()));
+
+    UninstallPlan {
+        id: entry.id.clone(),
+        package: entry.name.clone().unwrap_or_else(|| entry.id.clone()),
+        program: "rm".to_string(),
+        args,
+        needs_root: false,
+        affected: vec![entry.id.clone()],
+    }
 }
 
 /// Builds the uninstall command for an entry without executing it.
@@ -142,7 +223,7 @@ pub fn plan_uninstall(
     }
 
     if entry.source == "local" {
-        return Err(UninstallError::LocalEntry);
+        return Ok(local_uninstall(entry));
     }
 
     let package = package_of(entry)?;
@@ -184,6 +265,7 @@ pub fn plan_uninstall(
             vec![
                 "uninstall".to_string(),
                 "-y".to_string(),
+                "--delete-data".to_string(),
                 flatpak_scope(&entry.path).to_string(),
                 package.clone(),
             ],
@@ -581,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn uses_flatpak_scope_from_desktop_path() {
+    fn uses_flatpak_scope_and_deletes_data() {
         let home = super::home_dir().unwrap();
         let user_path =
             home.join(".local/share/flatpak/exports/share/applications/org.example.App.desktop");
@@ -595,6 +677,7 @@ mod tests {
         let expected: Vec<String> = vec![
             "uninstall".to_string(),
             "-y".to_string(),
+            "--delete-data".to_string(),
             "--user".to_string(),
             "org.example.App".to_string(),
         ];
@@ -610,20 +693,81 @@ mod tests {
         );
         let plan = plan_uninstall(&system, &[system.clone()]).unwrap();
 
-        assert_eq!(plan.args[2], "--system");
+        assert_eq!(plan.args[3], "--system");
     }
 
     #[test]
-    fn rejects_local_entries_without_package() {
+    fn removes_local_desktop_entries() {
         let app = entry(
             "mine",
             "local",
             None,
             "/home/user/.local/share/applications/mine.desktop",
         );
-        let error = plan_uninstall(&app, &[app.clone()]).unwrap_err();
+        let plan = plan_uninstall(&app, &[app.clone()]).unwrap();
 
-        assert!(error.to_string().contains("local"));
+        assert_eq!(plan.program, "rm");
+        assert_eq!(
+            plan.args,
+            [
+                "-f",
+                "--",
+                "/home/user/.local/share/applications/mine.desktop"
+            ]
+        );
+        assert!(!plan.needs_root);
+        assert_eq!(plan.affected, ["mine"]);
+    }
+
+    #[test]
+    fn removes_appimage_binary_and_desktop_file() {
+        let dir = std::env::temp_dir().join(format!("applist-uninstall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let appimage = dir.join("Demo.AppImage");
+        std::fs::write(&appimage, b"").unwrap();
+        let desktop = dir.join("demo.desktop");
+        let mut app = entry("demo", "local", None, &desktop.to_string_lossy());
+
+        app.kind = "appimage".to_string();
+        app.exec = Some(format!("{} %U", appimage.display()));
+
+        let plan = plan_uninstall(&app, &[app.clone()]).unwrap();
+
+        assert_eq!(plan.program, "rm");
+        assert!(plan.args.contains(&appimage.to_string_lossy().into_owned()));
+        assert!(plan.args.contains(&desktop.to_string_lossy().into_owned()));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_nix_profile_json() {
+        let json = br#"{
+            "version": 3,
+            "elements": {
+                "hello": {
+                    "active": true,
+                    "storePaths": ["/nix/store/aaa-hello-2.12"]
+                },
+                "other": {
+                    "storePaths": ["/nix/store/bbb-other-1.0"]
+                }
+            }
+        }"#;
+        let plan = super::parse_nix_profile(json, std::path::Path::new("/nix/store/bbb-other-1.0"));
+
+        assert_eq!(
+            plan,
+            Some((
+                "other".to_string(),
+                vec![
+                    "profile".to_string(),
+                    "remove".to_string(),
+                    "other".to_string()
+                ],
+                false
+            ))
+        );
     }
 
     #[test]

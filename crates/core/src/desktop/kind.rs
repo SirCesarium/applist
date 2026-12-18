@@ -2,7 +2,7 @@ use std::path::Path;
 
 use freedesktop_desktop_entry::DesktopEntry as FreedesktopEntry;
 
-fn exec_program(exec: &str) -> Option<String> {
+pub(crate) fn exec_program(exec: &str) -> Option<String> {
     let mut entry = FreedesktopEntry::from_appid(String::new());
     entry.add_desktop_entry("Exec".to_string(), exec.to_string());
     let args = entry.parse_exec().ok()?;

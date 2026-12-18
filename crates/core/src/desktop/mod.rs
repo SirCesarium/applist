@@ -33,7 +33,7 @@ pub use launch::{
 pub use menu::{MenuHide, current_desktops, menu_hide_reason, shown_in_desktop};
 pub use overrides::{
     AppOverride, OverrideError, OverrideKind, OverrideRemoval, list_overrides, list_overrides_in,
-    remove_override,
+    remove_override, remove_overrides_for,
 };
 pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;

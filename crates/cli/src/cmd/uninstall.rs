@@ -3,7 +3,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use applist_core::desktop::{
-    ElevationPolicy, applications, execute_uninstall, plan_uninstall, resolve_command,
+    ElevationPolicy, applications, execute_uninstall, list_overrides, plan_uninstall,
+    remove_overrides_for, resolve_command,
 };
 use clap::Args;
 use console::style;
@@ -87,6 +88,22 @@ impl Uninstall {
             }
         }
 
+        let overrides: Vec<_> = list_overrides()
+            .into_iter()
+            .filter(|over| plan.affected.iter().any(|id| id == &over.id))
+            .collect();
+
+        if !overrides.is_empty() {
+            println!(
+                "  Overrides: {} applist-managed entries will be removed",
+                overrides.len()
+            );
+
+            for over in &overrides {
+                println!("    {}", over.id);
+            }
+        }
+
         if self.dry_run {
             println!("{} nothing was executed", style("dry-run:").bold());
             return ExitCode::SUCCESS;
@@ -111,6 +128,19 @@ impl Uninstall {
                     app.name.as_deref().unwrap_or(&plan.id),
                     style(format!("({})", plan.package)).dim()
                 );
+
+                for (id, result) in remove_overrides_for(&plan.affected) {
+                    match result {
+                        Ok(_) => {
+                            println!("  {} override for {id}", style("removed").green().bold())
+                        }
+                        Err(error) => eprintln!(
+                            "{} could not remove override for {id}: {error}",
+                            style("warning:").yellow().bold()
+                        ),
+                    }
+                }
+
                 ExitCode::SUCCESS
             }
             Err(error) => {

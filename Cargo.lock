@@ -103,6 +103,7 @@ dependencies = [
  "notify",
  "resvg",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "xdg 3.0.0",
 ]

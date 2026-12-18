@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -136,6 +137,39 @@ pub fn list_overrides() -> Vec<AppOverride> {
     list_overrides_in(&apps_dir, &search_dirs())
 }
 
+/// Removes every applist-managed override whose ID is listed.
+///
+/// Used after uninstalling a package so the overrides created for its desktop
+/// entries do not linger as orphans.
+pub fn remove_overrides_for(
+    ids: &[String],
+) -> Vec<(String, Result<OverrideRemoval, OverrideError>)> {
+    let Ok(apps_dir) = local_apps_dir() else {
+        return Vec::new();
+    };
+
+    remove_overrides_for_in(&apps_dir, &search_dirs(), ids)
+}
+
+fn remove_overrides_for_in(
+    apps_dir: &Path,
+    dirs: &[PathBuf],
+    ids: &[String],
+) -> Vec<(String, Result<OverrideRemoval, OverrideError>)> {
+    let wanted: HashSet<&str> = ids.iter().map(|id| normalize_id(id)).collect();
+
+    list_overrides_in(apps_dir, dirs)
+        .into_iter()
+        .filter(|over| wanted.contains(over.id.as_str()))
+        .map(|over| {
+            let id = over.id.clone();
+            let result = remove_override(&over);
+
+            (id, result)
+        })
+        .collect()
+}
+
 /// Removes an applist-managed override, restoring in-place edits to their previous value.
 pub fn remove_override(over: &AppOverride) -> Result<OverrideRemoval, OverrideError> {
     match over.kind {
@@ -270,6 +304,35 @@ mod tests {
         assert_eq!(overrides.len(), 1);
         assert_eq!(overrides[0].shadows.as_deref(), Some(shadow.as_path()));
         assert!(!same_dir(&apps, &system));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn removes_only_requested_overrides() {
+        use super::remove_overrides_for_in;
+
+        let root = temp_dir();
+        let apps = root.join("applications");
+        fs::create_dir_all(&apps).unwrap();
+
+        for id in ["one", "two"] {
+            fs::write(
+                apps.join(format!("{id}.desktop")),
+                format!(
+                    "[Desktop Entry]\nType=Application\nName={id}\nExec=true\nNoDisplay=true\nX-APPLIST=hidden\nX-APPLIST-OVERRIDE=1\n"
+                ),
+            )
+            .unwrap();
+        }
+
+        let removed = remove_overrides_for_in(&apps, &[], &["one".to_string()]);
+
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].0, "one");
+        assert!(removed[0].1.is_ok());
+        assert!(!apps.join("one.desktop").exists());
+        assert!(apps.join("two.desktop").exists());
 
         let _ = fs::remove_dir_all(&root);
     }
