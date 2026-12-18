@@ -1,3 +1,4 @@
+pub mod diagnose;
 pub mod discovery;
 pub mod entry;
 pub mod icon;
@@ -13,6 +14,7 @@ pub mod uninstall;
 pub mod visibility;
 pub mod watch;
 
+pub use diagnose::{AppDiagnosis, DoctorReport, Issue, IssueSeverity, diagnose_app, doctor_report};
 pub use discovery::{applications, applications_in_dir};
 pub use entry::DesktopEntry;
 pub use icon::{

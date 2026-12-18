@@ -1,3 +1,4 @@
+mod doctor;
 mod icon;
 mod info;
 mod launch;
@@ -26,6 +27,10 @@ pub enum Commands {
     Overrides(overrides::Overrides),
     Launch(launch::Launch),
     Uninstall(uninstall::Uninstall),
+    /// Diagnose hidden apps, broken launch commands and missing icons
+    Doctor(doctor::Doctor),
+    /// Explain why a single application is hidden or broken
+    Why(doctor::Why),
 }
 
 impl Commands {
@@ -42,6 +47,8 @@ impl Commands {
             Commands::Overrides(cmd) => cmd.run(),
             Commands::Launch(cmd) => cmd.run(),
             Commands::Uninstall(cmd) => cmd.run(),
+            Commands::Doctor(cmd) => cmd.run(),
+            Commands::Why(cmd) => cmd.run(),
         };
 
         if code != ExitCode::SUCCESS {
