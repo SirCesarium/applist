@@ -90,7 +90,7 @@ fn find_in_path(program: &str) -> Option<PathBuf> {
         .find(|candidate| is_executable_file(candidate))
 }
 
-fn executable_exists(program: &str) -> bool {
+pub(crate) fn executable_exists(program: &str) -> bool {
     let path = Path::new(program);
 
     if path.components().count() > 1 || path.is_absolute() {
@@ -302,6 +302,8 @@ mod tests {
             name: Some("Test".to_string()),
             is_hidden: false,
             no_display: false,
+            only_show_in: Vec::new(),
+            not_show_in: Vec::new(),
             icon: Some("test-icon".to_string()),
             exec: None,
             try_exec: None,

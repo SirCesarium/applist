@@ -9,6 +9,8 @@ pub struct DesktopEntry {
     pub name: Option<String>,
     pub is_hidden: bool,
     pub no_display: bool,
+    pub only_show_in: Vec<String>,
+    pub not_show_in: Vec<String>,
     pub icon: Option<String>,
     pub exec: Option<String>,
     pub try_exec: Option<String>,

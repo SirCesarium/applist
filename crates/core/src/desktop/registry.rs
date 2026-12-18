@@ -175,6 +175,8 @@ mod tests {
             name: Some(name.to_string()),
             is_hidden: false,
             no_display: false,
+            only_show_in: Vec::new(),
+            not_show_in: Vec::new(),
             icon: None,
             exec: None,
             try_exec: None,

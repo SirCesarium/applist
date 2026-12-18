@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use applist_core::desktop::{applications, applications_in_dir};
+use applist_core::desktop::{
+    applications, applications_in_dir, current_desktops, shown_in_desktop,
+};
 use clap::{Args, ValueEnum};
 use serde_json::to_string_pretty;
 
@@ -27,7 +29,7 @@ pub struct List {
     #[arg(long, value_delimiter = ',')]
     filter: Vec<String>,
 
-    /// Filter entries by NoDisplay value: false (default), true, or all
+    /// Filter by menu visibility: false (shown, default), true (hidden), or all
     #[arg(long, value_enum, default_value = "false")]
     display: DisplayMode,
 
@@ -43,12 +45,17 @@ impl List {
             None => applications(),
         };
 
+        let desktops = current_desktops();
         let apps: Vec<_> = apps
             .into_iter()
-            .filter(|app| match self.display {
-                DisplayMode::False => !app.is_hidden && !app.no_display,
-                DisplayMode::True => app.no_display,
-                DisplayMode::All => true,
+            .filter(|app| {
+                let shown = shown_in_desktop(app, &desktops);
+
+                match self.display {
+                    DisplayMode::False => shown,
+                    DisplayMode::True => !shown,
+                    DisplayMode::All => true,
+                }
             })
             .filter(|app| {
                 self.filter.is_empty()
@@ -71,13 +78,21 @@ impl List {
                 .map(|app| app.name.as_deref().unwrap_or("Unnamed").chars().count())
                 .max()
                 .unwrap_or(0);
-            let id_width = apps.iter().map(|app| app.id.chars().count()).max().unwrap_or(0);
+            let id_width = apps
+                .iter()
+                .map(|app| app.id.chars().count())
+                .max()
+                .unwrap_or(0);
             let source_width = apps
                 .iter()
                 .map(|app| app.source.chars().count())
                 .max()
                 .unwrap_or(0);
-            let kind_width = apps.iter().map(|app| app.kind.chars().count()).max().unwrap_or(0);
+            let kind_width = apps
+                .iter()
+                .map(|app| app.kind.chars().count())
+                .max()
+                .unwrap_or(0);
 
             for app in &apps {
                 println!(

@@ -1,7 +1,6 @@
 use std::process::ExitCode;
 
-
-use applist_core::desktop::resolve_icon;
+use applist_core::desktop::{current_desktops, menu_hide_reason, resolve_icon};
 use clap::Args;
 use serde_json::to_string_pretty;
 
@@ -53,6 +52,29 @@ impl Info {
         );
         println!("Hidden:     {}", if app.is_hidden { "yes" } else { "no" });
         println!("NoDisplay:  {}", if app.no_display { "yes" } else { "no" });
+        println!(
+            "OnlyShowIn: {}",
+            if app.only_show_in.is_empty() {
+                "-".to_string()
+            } else {
+                app.only_show_in.join(";")
+            }
+        );
+        println!(
+            "NotShowIn:  {}",
+            if app.not_show_in.is_empty() {
+                "-".to_string()
+            } else {
+                app.not_show_in.join(";")
+            }
+        );
+        println!(
+            "In menu:    {}",
+            match menu_hide_reason(&app, &current_desktops()) {
+                None => "yes".to_string(),
+                Some(reason) => format!("no ({})", reason.reason()),
+            }
+        );
 
         if !app.overrides.is_empty() {
             println!("Overrides:");

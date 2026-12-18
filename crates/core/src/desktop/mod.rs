@@ -3,6 +3,7 @@ pub mod entry;
 pub mod icon;
 pub mod kind;
 pub mod launch;
+pub mod menu;
 pub mod overrides;
 pub mod package;
 pub mod parser;
@@ -23,6 +24,7 @@ pub use launch::{
     LaunchAction, LaunchError, LaunchPlan, LaunchRequest, launch_actions, plan_launch,
     plan_launch_with,
 };
+pub use menu::{MenuHide, current_desktops, menu_hide_reason, shown_in_desktop};
 pub use overrides::{
     AppOverride, OverrideError, OverrideKind, OverrideRemoval, list_overrides, list_overrides_in,
     remove_override,

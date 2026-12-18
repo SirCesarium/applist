@@ -4,6 +4,16 @@ use freedesktop_desktop_entry::{DesktopEntry as FreedesktopEntry, get_languages_
 
 use super::entry::DesktopEntry;
 
+fn split_list(values: Option<Vec<&str>>) -> Vec<String> {
+    values
+        .unwrap_or_default()
+        .into_iter()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Parses a .desktop file into the applist entry model.
 pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
     let entry = FreedesktopEntry::from_path(path, None::<&[String]>).ok()?;
@@ -21,6 +31,8 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
         name,
         is_hidden: entry.hidden(),
         no_display: entry.no_display(),
+        only_show_in: split_list(entry.only_show_in()),
+        not_show_in: split_list(entry.not_show_in()),
         icon: entry.icon().map(str::to_string),
         exec: entry.exec().map(str::to_string),
         try_exec: entry.try_exec().map(str::to_string),

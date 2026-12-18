@@ -10,7 +10,9 @@ mod visibility;
 use std::io::{self, Write};
 use std::process::{self, ExitCode};
 
-use applist_core::desktop::{AppRegistry, DesktopEntry, LookupError};
+use applist_core::desktop::{
+    AppRegistry, DesktopEntry, LookupError, current_desktops, menu_hide_reason,
+};
 use clap::Subcommand;
 use console::style;
 
@@ -149,6 +151,7 @@ fn not_found_message_with_note(
 
     message.push_str(&format!("\n{}\n", style("options:").bold()));
 
+    let desktops = current_desktops();
     let rows: Vec<_> = matches
         .iter()
         .map(|app| {
@@ -157,7 +160,7 @@ fn not_found_message_with_note(
                 app.name.as_deref().unwrap_or("Unnamed"),
                 app.source.as_str(),
                 app.kind.as_str(),
-                app.is_hidden || app.no_display,
+                menu_hide_reason(app, &desktops).is_some(),
             )
         })
         .collect();
