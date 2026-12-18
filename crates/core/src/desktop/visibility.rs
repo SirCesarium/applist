@@ -1,6 +1,7 @@
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
@@ -52,8 +53,52 @@ pub(crate) fn read_file(path: &Path) -> Result<String, VisibilityError> {
     })
 }
 
+/// Writes a file through a synced temporary file and an atomic rename.
+///
+/// A power loss either leaves the previous file intact or the complete new one,
+/// never a half-written `.desktop` entry.
 pub(crate) fn write_file(path: &Path, content: &str) -> Result<(), VisibilityError> {
-    fs::write(path, content).map_err(|source| VisibilityError::Write {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let temp = parent.join(format!(
+        ".{}.{}.{nanos}.tmp",
+        name.as_deref().unwrap_or("applist"),
+        std::process::id()
+    ));
+
+    let result = (|| -> io::Result<()> {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+
+        if let Ok(metadata) = fs::metadata(path) {
+            let _ = fs::set_permissions(&temp, metadata.permissions());
+        }
+
+        fs::rename(&temp, path)?;
+
+        // Best effort: make the directory entry durable as well.
+        if let Ok(directory) = fs::File::open(parent) {
+            let _ = directory.sync_all();
+        }
+
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+
+    result.map_err(|source| VisibilityError::Write {
         path: path.to_path_buf(),
         source,
     })
@@ -508,7 +553,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        Visibility, VisibilityAction, entry_key, remove_entry_key, set_entry_key, set_visibility_in,
+        Visibility, VisibilityAction, entry_key, remove_entry_key, set_entry_key,
+        set_visibility_in, write_file,
     };
     use crate::desktop::DesktopEntry;
 
@@ -712,5 +758,25 @@ mod tests {
         assert!(!override_path.exists());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_files_atomically_without_leftover_temp_files() {
+        let dir = temp_dir();
+        let path = dir.join("demo.desktop");
+
+        write_file(&path, "first").unwrap();
+        write_file(&path, "second").unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+
+        let names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+
+        assert_eq!(names, ["demo.desktop"]);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

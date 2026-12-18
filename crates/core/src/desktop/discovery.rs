@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use freedesktop_desktop_entry::Iter;
 use xdg::BaseDirectories;
@@ -106,12 +108,93 @@ fn enrich_entry(mut entry: DesktopEntry, path: &Path) -> DesktopEntry {
     entry
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CachedPackage {
+    source: String,
+    modified: Option<SystemTime>,
+    package: Option<String>,
+}
+
+fn package_cache() -> &'static Mutex<HashMap<PathBuf, CachedPackage>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedPackage>>> = OnceLock::new();
+
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn modified_time(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+}
+
+fn resolve_packages_cached_with<F>(
+    items: &[(PathBuf, String)],
+    mut resolve: F,
+) -> HashMap<PathBuf, String>
+where
+    F: FnMut(&[(PathBuf, String)]) -> HashMap<PathBuf, String>,
+{
+    let mut missing = Vec::new();
+    let mut resolved = HashMap::new();
+
+    {
+        let cache = package_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        for (path, source) in items {
+            let modified = modified_time(path);
+
+            match cache.get(path) {
+                Some(cached) if &cached.source == source && cached.modified == modified => {
+                    if let Some(package) = &cached.package {
+                        resolved.insert(path.clone(), package.clone());
+                    }
+                }
+                _ => missing.push((path.clone(), source.clone())),
+            }
+        }
+    }
+
+    if missing.is_empty() {
+        return resolved;
+    }
+
+    let queried = resolve(&missing);
+    let mut cache = package_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    for (path, source) in &missing {
+        let package = queried.get(path).cloned();
+
+        cache.insert(
+            path.clone(),
+            CachedPackage {
+                source: source.clone(),
+                modified: modified_time(path),
+                package: package.clone(),
+            },
+        );
+
+        if let Some(package) = package {
+            resolved.insert(path.clone(), package);
+        }
+    }
+
+    resolved
+}
+
+fn resolve_packages_cached(items: &[(PathBuf, String)]) -> HashMap<PathBuf, String> {
+    resolve_packages_cached_with(items, resolve_packages)
+}
+
 fn finalize_entries(mut entries: Vec<DesktopEntry>) -> Vec<DesktopEntry> {
     let items: Vec<_> = entries
         .iter()
         .map(|entry| (entry.path.clone(), entry.source.clone()))
         .collect();
-    let packages = resolve_packages(&items);
+    let packages = resolve_packages_cached(&items);
 
     for entry in &mut entries {
         entry.package_name = packages.get(&entry.path).cloned();
@@ -161,4 +244,60 @@ pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
         .collect();
 
     finalize_entries(apps)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::resolve_packages_cached_with;
+
+    fn temp_dir() -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("applist-discovery-{}-{nanos}", std::process::id()));
+
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn caches_package_queries_until_source_changes() {
+        let dir = temp_dir();
+        let path = dir.join("demo.desktop");
+        fs::write(&path, "[Desktop Entry]\nType=Application\nExec=true\n").unwrap();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = calls.clone();
+        let mut resolve = move |items: &[(PathBuf, String)]| {
+            counter.set(counter.get() + 1);
+            let mut map = HashMap::new();
+
+            for (path, _) in items {
+                map.insert(path.clone(), "demo-pkg".to_string());
+            }
+
+            map
+        };
+
+        let items = vec![(path.clone(), "pacman".to_string())];
+        let first = resolve_packages_cached_with(&items, &mut resolve);
+        let second = resolve_packages_cached_with(&items, &mut resolve);
+
+        assert_eq!(calls.get(), 1);
+        assert_eq!(first.get(Path::new(&path)), Some(&"demo-pkg".to_string()));
+        assert_eq!(second, first);
+
+        let other_source = vec![(path.clone(), "flatpak".to_string())];
+        resolve_packages_cached_with(&other_source, &mut resolve);
+
+        assert_eq!(calls.get(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
