@@ -23,6 +23,10 @@ pub struct Uninstall {
     /// Skip confirmation prompt
     #[arg(short, long)]
     yes: bool,
+
+    /// Keep Flatpak user data instead of passing --delete-data
+    #[arg(long)]
+    keep_data: bool,
 }
 
 fn has_graphical_session() -> bool {
@@ -54,7 +58,7 @@ impl Uninstall {
         };
 
         let apps = applications();
-        let plan = match plan_uninstall(&app, &apps) {
+        let plan = match plan_uninstall(&app, &apps, self.keep_data) {
             Ok(plan) => plan,
             Err(error) => {
                 eprintln!("{} {error}", style("error:").red().bold());
@@ -78,6 +82,7 @@ impl Uninstall {
         );
         println!("  Package:  {}", style(&plan.package).yellow().bold());
         println!("  Source:   {}", app.source);
+        println!("  Removes:  {}", style(&plan.removes).yellow());
         println!("  Command:  {}", style(command.command_line()).cyan());
 
         if plan.affected.len() > 1 {
@@ -111,9 +116,10 @@ impl Uninstall {
 
         if !self.yes
             && !confirm(&format!(
-                "{} Uninstall {}?",
+                "{} Uninstall {}? This removes {}.",
                 style("confirm:").yellow().bold(),
-                style(&plan.package).yellow().bold()
+                style(&plan.package).yellow().bold(),
+                plan.removes
             ))
         {
             eprintln!("cancelled");

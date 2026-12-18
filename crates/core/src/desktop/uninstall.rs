@@ -58,6 +58,8 @@ pub struct UninstallPlan {
     pub args: Vec<String>,
     pub needs_root: bool,
     pub affected: Vec<String>,
+    /// Human-readable summary of everything the command removes.
+    pub removes: String,
 }
 
 fn package_of(entry: &DesktopEntry) -> Result<String, UninstallError> {
@@ -191,6 +193,12 @@ fn local_uninstall(entry: &DesktopEntry) -> UninstallPlan {
         }
     }
 
+    let removes = if files.len() > 1 {
+        "the .desktop file and the AppImage binary (other files are kept)".to_string()
+    } else {
+        "only the .desktop file (the program it launches is kept)".to_string()
+    };
+
     let mut args = vec!["-f".to_string(), "--".to_string()];
     args.extend(files.iter().map(|path| path.to_string_lossy().into_owned()));
 
@@ -201,6 +209,7 @@ fn local_uninstall(entry: &DesktopEntry) -> UninstallPlan {
         args,
         needs_root: false,
         affected: vec![entry.id.clone()],
+        removes,
     }
 }
 
@@ -208,6 +217,7 @@ fn local_uninstall(entry: &DesktopEntry) -> UninstallPlan {
 pub fn plan_uninstall(
     entry: &DesktopEntry,
     apps: &[DesktopEntry],
+    keep_data: bool,
 ) -> Result<UninstallPlan, UninstallError> {
     if entry.source == "nix" {
         let (package, args, needs_root) = nix_uninstall(entry)?;
@@ -219,6 +229,7 @@ pub fn plan_uninstall(
             args,
             needs_root,
             affected: vec![entry.id.clone()],
+            removes: "the package from the current Nix profile".to_string(),
         });
     }
 
@@ -260,17 +271,18 @@ pub fn plan_uninstall(
             vec!["--unmerge".to_string(), package.clone()],
             true,
         ),
-        "flatpak" => (
-            "flatpak",
-            vec![
-                "uninstall".to_string(),
-                "-y".to_string(),
-                "--delete-data".to_string(),
-                flatpak_scope(&entry.path).to_string(),
-                package.clone(),
-            ],
-            false,
-        ),
+        "flatpak" => {
+            let mut args = vec!["uninstall".to_string(), "-y".to_string()];
+
+            if !keep_data {
+                args.push("--delete-data".to_string());
+            }
+
+            args.push(flatpak_scope(&entry.path).to_string());
+            args.push(package.clone());
+
+            ("flatpak", args, false)
+        }
         "snap" => ("snap", vec!["remove".to_string(), package.clone()], true),
         other => {
             return Err(UninstallError::UnsupportedSource(other.to_string()));
@@ -285,6 +297,16 @@ pub fn plan_uninstall(
         .map(|app| app.id.clone())
         .collect();
 
+    let removes = if entry.source == "flatpak" {
+        if keep_data {
+            "the package (user data is kept)".to_string()
+        } else {
+            "the package and its user data".to_string()
+        }
+    } else {
+        "the package and its installed files".to_string()
+    };
+
     Ok(UninstallPlan {
         id: entry.id.clone(),
         package,
@@ -292,6 +314,7 @@ pub fn plan_uninstall(
         args,
         needs_root,
         affected,
+        removes,
     })
 }
 
@@ -654,7 +677,7 @@ mod tests {
             Some("vim"),
             "/usr/share/applications/vim.desktop",
         );
-        let plan = plan_uninstall(&app, &[app.clone()]).unwrap();
+        let plan = plan_uninstall(&app, &[app.clone()], false).unwrap();
 
         assert_eq!(plan.program, "pacman");
         assert_eq!(plan.args, ["-R", "--noconfirm", "vim"]);
@@ -673,7 +696,7 @@ mod tests {
             Some("org.example.App"),
             &user_path.to_string_lossy(),
         );
-        let plan = plan_uninstall(&user, &[user.clone()]).unwrap();
+        let plan = plan_uninstall(&user, &[user.clone()], false).unwrap();
         let expected: Vec<String> = vec![
             "uninstall".to_string(),
             "-y".to_string(),
@@ -691,9 +714,19 @@ mod tests {
             Some("org.example.App"),
             "/var/lib/flatpak/exports/share/applications/org.example.App.desktop",
         );
-        let plan = plan_uninstall(&system, &[system.clone()]).unwrap();
+        let plan = plan_uninstall(&system, &[system.clone()], false).unwrap();
 
         assert_eq!(plan.args[3], "--system");
+    }
+
+    #[test]
+    fn keeps_flatpak_data_when_requested() {
+        let path = "/var/lib/flatpak/exports/share/applications/org.example.App.desktop";
+        let user = entry("org.example.App", "flatpak", Some("org.example.App"), path);
+        let plan = plan_uninstall(&user, &[user.clone()], true).unwrap();
+
+        assert!(!plan.args.contains(&"--delete-data".to_string()));
+        assert!(plan.removes.contains("kept"));
     }
 
     #[test]
@@ -704,7 +737,7 @@ mod tests {
             None,
             "/home/user/.local/share/applications/mine.desktop",
         );
-        let plan = plan_uninstall(&app, &[app.clone()]).unwrap();
+        let plan = plan_uninstall(&app, &[app.clone()], false).unwrap();
 
         assert_eq!(plan.program, "rm");
         assert_eq!(
@@ -717,6 +750,7 @@ mod tests {
         );
         assert!(!plan.needs_root);
         assert_eq!(plan.affected, ["mine"]);
+        assert!(plan.removes.contains("only the .desktop file"));
     }
 
     #[test]
@@ -731,7 +765,7 @@ mod tests {
         app.kind = "appimage".to_string();
         app.exec = Some(format!("{} %U", appimage.display()));
 
-        let plan = plan_uninstall(&app, &[app.clone()]).unwrap();
+        let plan = plan_uninstall(&app, &[app.clone()], false).unwrap();
 
         assert_eq!(plan.program, "rm");
         assert!(plan.args.contains(&appimage.to_string_lossy().into_owned()));
@@ -784,7 +818,7 @@ mod tests {
             Some("vim"),
             "/usr/share/applications/gvim.desktop",
         );
-        let plan: UninstallPlan = plan_uninstall(&one, &[one.clone(), two.clone()]).unwrap();
+        let plan: UninstallPlan = plan_uninstall(&one, &[one.clone(), two.clone()], false).unwrap();
 
         assert_eq!(plan.affected, ["vim", "gvim"]);
     }
@@ -843,6 +877,7 @@ mod tests {
             args: vec!["-R".to_string(), "vim".to_string()],
             needs_root,
             affected: vec!["vim".to_string()],
+            removes: "the package and its installed files".to_string(),
         }
     }
 

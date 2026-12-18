@@ -111,8 +111,8 @@ fn enrich_entry(mut entry: DesktopEntry, path: &Path) -> DesktopEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CachedPackage {
     source: String,
-    modified: Option<SystemTime>,
-    package: Option<String>,
+    modified: SystemTime,
+    package: String,
 }
 
 fn package_cache() -> &'static Mutex<HashMap<PathBuf, CachedPackage>> {
@@ -138,20 +138,23 @@ where
     let mut resolved = HashMap::new();
 
     {
-        let cache = package_cache()
+        let mut cache = package_cache()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
+        cache.retain(|path, _| path.exists());
+
         for (path, source) in items {
-            let modified = modified_time(path);
+            let Some(modified) = modified_time(path) else {
+                cache.remove(path);
+                continue;
+            };
 
             match cache.get(path) {
                 Some(cached) if &cached.source == source && cached.modified == modified => {
-                    if let Some(package) = &cached.package {
-                        resolved.insert(path.clone(), package.clone());
-                    }
+                    resolved.insert(path.clone(), cached.package.clone());
                 }
-                _ => missing.push((path.clone(), source.clone())),
+                _ => missing.push((path.clone(), source.clone(), modified)),
             }
         }
     }
@@ -160,26 +163,46 @@ where
         return resolved;
     }
 
-    let queried = resolve(&missing);
+    let queried = resolve(
+        &missing
+            .iter()
+            .map(|(path, source, _)| (path.clone(), source.clone()))
+            .collect::<Vec<_>>(),
+    );
     let mut cache = package_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-    for (path, source) in &missing {
-        let package = queried.get(path).cloned();
+    for (path, source, before) in &missing {
+        // Only successful lookups are cached: a package manager that was
+        // temporarily missing must be retried on the next discovery pass.
+        let Some(package) = queried.get(path) else {
+            cache.remove(path);
+            continue;
+        };
+
+        resolved.insert(path.clone(), package.clone());
+
+        // Skip files modified while the query ran: the result may describe the
+        // old contents, so caching it under the new mtime would go stale.
+        let Some(after) = modified_time(path) else {
+            cache.remove(path);
+            continue;
+        };
+
+        if &after != before {
+            cache.remove(path);
+            continue;
+        }
 
         cache.insert(
             path.clone(),
             CachedPackage {
                 source: source.clone(),
-                modified: modified_time(path),
+                modified: after,
                 package: package.clone(),
             },
         );
-
-        if let Some(package) = package {
-            resolved.insert(path.clone(), package);
-        }
     }
 
     resolved
@@ -297,6 +320,65 @@ mod tests {
         resolve_packages_cached_with(&other_source, &mut resolve);
 
         assert_eq!(calls.get(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retries_entries_that_initially_had_no_package() {
+        let dir = temp_dir();
+        let path = dir.join("demo.desktop");
+        fs::write(&path, "[Desktop Entry]\nType=Application\nExec=true\n").unwrap();
+        let items = vec![(path.clone(), "apt".to_string())];
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = calls.clone();
+        let mut resolve = move |items: &[(PathBuf, String)]| {
+            counter.set(counter.get() + 1);
+
+            if counter.get() == 1 {
+                HashMap::new()
+            } else {
+                items
+                    .iter()
+                    .map(|(path, _)| (path.clone(), "demo-pkg".to_string()))
+                    .collect()
+            }
+        };
+
+        let first = resolve_packages_cached_with(&items, &mut resolve);
+        let second = resolve_packages_cached_with(&items, &mut resolve);
+
+        assert!(first.is_empty());
+        assert_eq!(second.get(Path::new(&path)), Some(&"demo-pkg".to_string()));
+        assert_eq!(calls.get(), 2);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn evicts_entries_for_deleted_files() {
+        let dir = temp_dir();
+        let path = dir.join("demo.desktop");
+        fs::write(&path, "[Desktop Entry]\nType=Application\nExec=true\n").unwrap();
+        let items = vec![(path.clone(), "apt".to_string())];
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = calls.clone();
+        let mut resolve = move |items: &[(PathBuf, String)]| {
+            counter.set(counter.get() + 1);
+
+            items
+                .iter()
+                .map(|(path, _)| (path.clone(), "demo-pkg".to_string()))
+                .collect::<HashMap<_, _>>()
+        };
+
+        resolve_packages_cached_with(&items, &mut resolve);
+        fs::remove_file(&path).unwrap();
+
+        let after = resolve_packages_cached_with(&items, &mut resolve);
+
+        assert!(after.is_empty());
+        assert_eq!(calls.get(), 1);
 
         let _ = fs::remove_dir_all(&dir);
     }
