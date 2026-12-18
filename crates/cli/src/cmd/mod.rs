@@ -7,6 +7,7 @@ mod search;
 mod uninstall;
 mod visibility;
 
+use std::io::{self, Write};
 use std::process::{self, ExitCode};
 
 use applist_core::desktop::{AppRegistry, DesktopEntry, LookupError};
@@ -59,12 +60,83 @@ pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
     }
 }
 
+/// Resolves an exact ID; with `ask`, offers the top fuzzy suggestion with a [Y/n] prompt.
+pub fn find_app_or_confirm(query: &str, ask: bool, action: &str) -> Result<DesktopEntry, String> {
+    let registry = AppRegistry::load();
+
+    match registry.find(query) {
+        Ok(app) => Ok(app.clone()),
+        Err(LookupError::EmptyQuery) => Err("empty query".to_string()),
+        Err(LookupError::NotFound { query, suggestions }) => {
+            let mut declined = false;
+
+            if ask {
+                if let Some(candidate) = suggestions.first() {
+                    let name = candidate.name.as_deref().unwrap_or("Unnamed");
+                    println!(
+                        "{} no exact match for {}",
+                        style("note:").yellow().bold(),
+                        style(format!("'{query}'")).yellow().bold()
+                    );
+                    print!(
+                        "{} {} {} {} ({}/{})? {} ",
+                        style("did you mean:").bold(),
+                        style(action).bold().yellow(),
+                        style(name).bold(),
+                        style(format!("[{}]", candidate.id)).cyan().bold(),
+                        style(&candidate.source).dim(),
+                        style(&candidate.kind).dim(),
+                        style("[Y/n]").bold()
+                    );
+                    let _ = io::stdout().flush();
+
+                    let mut answer = String::new();
+                    let read = io::stdin().read_line(&mut answer).is_ok();
+                    let normalized = answer.trim().to_ascii_lowercase();
+                    let accepted =
+                        read && (normalized.is_empty() || normalized == "y" || normalized == "yes");
+
+                    if accepted {
+                        return Ok(candidate.clone());
+                    }
+
+                    declined = true;
+                }
+            }
+
+            let message = not_found_message_with_note(
+                &query,
+                &suggestions,
+                declined.then_some("suggestion declined"),
+            );
+
+            if declined {
+                Err(format!("\n{message}"))
+            } else {
+                Err(message)
+            }
+        }
+    }
+}
+
 fn not_found_message(needle: &str, matches: &[DesktopEntry]) -> String {
+    not_found_message_with_note(needle, matches, None)
+}
+
+fn not_found_message_with_note(
+    needle: &str,
+    matches: &[DesktopEntry],
+    note: Option<&str>,
+) -> String {
     let mut message = format!(
-        "{} no application with ID {}\n",
+        "{} no application matches {}\n",
         style("error:").red().bold(),
         style(format!("'{needle}'")).yellow().bold()
     );
+
+    if let Some(note) = note {
+        message.push_str(&format!("{} {note}\n", style("note:").yellow().bold()));
+    }
 
     if matches.is_empty() {
         message.push_str(&format!(
@@ -75,7 +147,7 @@ fn not_found_message(needle: &str, matches: &[DesktopEntry]) -> String {
         return message;
     }
 
-    message.push_str(&format!("\n{}\n", style("did you mean:").bold()));
+    message.push_str(&format!("\n{}\n", style("options:").bold()));
 
     let rows: Vec<_> = matches
         .iter()

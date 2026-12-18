@@ -4,7 +4,7 @@ use applist_core::desktop::{Visibility as AppVisibility, VisibilityAction, set_v
 use clap::{Args, ValueEnum};
 use console::style;
 
-use crate::cmd::find_app;
+use crate::cmd::find_app_or_confirm;
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Mode {
@@ -15,8 +15,9 @@ enum Mode {
 #[derive(Args)]
 #[command(after_help = "\
 Examples:
-  applist visibility kitty hidden   # hide an app (creates/edits a marked override)
-  applist visibility kitty visible  # show an app (removes the override when possible)
+  applist visibility kitty hidden     # hide an app (creates/edits a marked override)
+  applist visibility kitty visible    # show an app (removes the override when possible)
+  applist visibility -i nvim hidden   # ask to use the top fuzzy suggestion on a miss
 
 Manage applist overrides:
   applist overrides list            # show generated overrides and in-place edits
@@ -29,6 +30,10 @@ pub struct Visibility {
     /// Desired visibility
     #[arg(value_enum)]
     mode: Mode,
+
+    /// On an exact-ID miss, ask to use the top fuzzy suggestion
+    #[arg(short, long)]
+    interactive: bool,
 }
 
 fn print_hint(id: &str) {
@@ -42,7 +47,11 @@ fn print_hint(id: &str) {
 
 impl Visibility {
     pub fn run(self) -> ExitCode {
-        let app = match find_app(&self.query) {
+        let action = match self.mode {
+            Mode::Hidden => "Hide",
+            Mode::Visible => "Show",
+        };
+        let app = match find_app_or_confirm(&self.query, self.interactive, action) {
             Ok(app) => app,
             Err(message) => {
                 eprintln!("{message}");
