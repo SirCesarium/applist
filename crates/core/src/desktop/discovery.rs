@@ -85,7 +85,7 @@ fn is_xwayland_shim(path: &Path) -> bool {
     })
 }
 
-fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
     let prefix = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 
     Iter::new(iter::once(dir.to_path_buf()))

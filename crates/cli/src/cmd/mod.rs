@@ -1,11 +1,11 @@
-mod hide;
 mod icon;
 mod info;
 mod launch;
 mod list;
+mod overrides;
 mod search;
-mod show;
 mod uninstall;
+mod visibility;
 
 use std::process::{self, ExitCode};
 
@@ -19,8 +19,8 @@ pub enum Commands {
     Info(info::Info),
     Search(search::Search),
     Icon(icon::Icon),
-    Hide(hide::Hide),
-    Show(show::Show),
+    Visibility(visibility::Visibility),
+    Overrides(overrides::Overrides),
     Launch(launch::Launch),
     Uninstall(uninstall::Uninstall),
 }
@@ -35,8 +35,8 @@ impl Commands {
                 ExitCode::SUCCESS
             }
             Commands::Icon(cmd) => cmd.run(),
-            Commands::Hide(cmd) => cmd.run(),
-            Commands::Show(cmd) => cmd.run(),
+            Commands::Visibility(cmd) => cmd.run(),
+            Commands::Overrides(cmd) => cmd.run(),
             Commands::Launch(cmd) => cmd.run(),
             Commands::Uninstall(cmd) => cmd.run(),
         };
