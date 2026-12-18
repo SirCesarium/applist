@@ -1,6 +1,8 @@
-use applist_core::desktop::AppRegistry;
+use applist_core::desktop::{AppRegistry, DesktopEntry, FilterResult, current_desktops};
 use clap::Args;
 use serde_json::to_string_pretty;
+
+use super::filter::{FilterArgs, print_facets};
 
 #[derive(Args)]
 pub struct Search {
@@ -14,22 +16,38 @@ pub struct Search {
     /// Print the full entries as JSON
     #[arg(short, long)]
     json: bool,
+
+    #[command(flatten)]
+    filter: FilterArgs,
 }
 
 impl Search {
     pub fn run(self) {
         let registry = AppRegistry::load();
-        let matches = registry.search(&self.query, self.limit);
+        let filter = self.filter.to_filter().with_query(self.query.as_str());
+        let result = registry.filter(&filter, &current_desktops());
+        let FilterResult { apps, facets } = result;
+        let apps: Vec<&DesktopEntry> = apps.into_iter().take(self.limit).collect();
+        let show_facets = self.filter.wants_facets();
 
         if self.json {
-            let output = to_string_pretty(&matches).expect("serialize applications");
+            let output = if show_facets {
+                to_string_pretty(&FilterResult { apps, facets })
+            } else {
+                to_string_pretty(&apps)
+            }
+            .expect("serialize applications");
             println!("{output}");
             return;
         }
 
-        for entry in matches {
+        for entry in &apps {
             let name = entry.name.as_deref().unwrap_or("Unnamed");
             println!("{name}  [{}]  ({}/{})", entry.id, entry.source, entry.kind);
+        }
+
+        if show_facets {
+            print_facets(&facets);
         }
     }
 }

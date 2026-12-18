@@ -1,6 +1,7 @@
 pub mod diagnose;
 pub mod discovery;
 pub mod entry;
+pub mod filter;
 pub mod icon;
 pub mod kind;
 pub mod launch;
@@ -20,6 +21,7 @@ pub use diagnose::{
 };
 pub use discovery::{applications, applications_in_dir};
 pub use entry::DesktopEntry;
+pub use filter::{AppFilter, Facet, FacetKind, FacetOption, FilterResult, MenuStatus, filter_apps};
 pub use icon::{
     IconCache, IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon,
     resolve_raster_icon,

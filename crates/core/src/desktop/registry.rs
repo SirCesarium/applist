@@ -7,6 +7,7 @@ use thiserror::Error;
 
 use super::DesktopEntry;
 use super::discovery::applications;
+use super::filter::{AppFilter, FilterResult, filter_apps};
 use super::watch::AppWatcher;
 
 /// Result of looking up an application by its desktop entry ID.
@@ -68,6 +69,11 @@ impl AppRegistry {
     /// Returns suggestions for a query that did not match an exact ID.
     pub fn suggestions(&self, query: &str, limit: usize) -> Vec<&DesktopEntry> {
         suggestions(&self.apps, query, limit)
+    }
+
+    /// Filters cached applications and returns facet counts for the selection.
+    pub fn filter(&self, filter: &AppFilter, desktops: &[String]) -> FilterResult<'_> {
+        filter_apps(&self.apps, desktops, filter)
     }
 
     /// Watches XDG application directories and sends a refreshed registry after changes.

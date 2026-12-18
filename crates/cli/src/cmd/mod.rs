@@ -1,4 +1,5 @@
 mod doctor;
+mod filter;
 mod icon;
 mod info;
 mod launch;

@@ -2,19 +2,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use applist_core::desktop::{
-    applications, applications_in_dir, current_desktops, shown_in_desktop,
+    DesktopEntry, applications, applications_in_dir, current_desktops, filter_apps,
 };
-use clap::{Args, ValueEnum};
+use clap::Args;
 use serde_json::to_string_pretty;
 
+use super::filter::{FilterArgs, print_facets};
 use crate::pretty::print_apps;
-
-#[derive(Clone, Copy, ValueEnum)]
-enum DisplayMode {
-    False,
-    True,
-    All,
-}
 
 #[derive(Args)]
 pub struct List {
@@ -25,13 +19,8 @@ pub struct List {
     #[arg(short, long)]
     json: bool,
 
-    /// Only show entries from these sources (comma-separated)
-    #[arg(long, value_delimiter = ',')]
-    filter: Vec<String>,
-
-    /// Filter by menu visibility: false (shown, default), true (hidden), or all
-    #[arg(long, value_enum, default_value = "false")]
-    display: DisplayMode,
+    #[command(flatten)]
+    filter: FilterArgs,
 
     /// Print one aligned line per app: name, id, source, kind, path
     #[arg(short, long)]
@@ -44,35 +33,23 @@ impl List {
             Some(dir) => applications_in_dir(Path::new(dir)),
             None => applications(),
         };
-
         let desktops = current_desktops();
-        let apps: Vec<_> = apps
-            .into_iter()
-            .filter(|app| {
-                let shown = shown_in_desktop(app, &desktops);
-
-                match self.display {
-                    DisplayMode::False => shown,
-                    DisplayMode::True => !shown,
-                    DisplayMode::All => true,
-                }
-            })
-            .filter(|app| {
-                self.filter.is_empty()
-                    || self
-                        .filter
-                        .iter()
-                        .any(|want| app.source.eq_ignore_ascii_case(want.trim()))
-            })
-            .collect();
+        let result = filter_apps(&apps, &desktops, &self.filter.to_filter());
+        let show_facets = self.filter.wants_facets();
 
         if self.json {
-            let output = to_string_pretty(&apps).expect("serialize applications");
+            let output = if show_facets {
+                to_string_pretty(&result)
+            } else {
+                to_string_pretty(&result.apps)
+            }
+            .expect("serialize applications");
             println!("{output}");
             return ExitCode::SUCCESS;
         }
 
         if self.quiet {
+            let apps = &result.apps;
             let name_width = apps
                 .iter()
                 .map(|app| app.name.as_deref().unwrap_or("Unnamed").chars().count())
@@ -94,7 +71,7 @@ impl List {
                 .max()
                 .unwrap_or(0);
 
-            for app in &apps {
+            for app in apps {
                 println!(
                     "{:<name_width$}  {:<id_width$}  {:<source_width$}  {:<kind_width$}  {}",
                     app.name.as_deref().unwrap_or("Unnamed"),
@@ -105,9 +82,20 @@ impl List {
                 );
             }
 
+            if show_facets {
+                print_facets(&result.facets);
+            }
+
             return ExitCode::SUCCESS;
         }
 
-        print_apps(&apps)
+        let apps: Vec<DesktopEntry> = result.apps.iter().map(|app| (*app).clone()).collect();
+        let code = print_apps(&apps);
+
+        if show_facets {
+            print_facets(&result.facets);
+        }
+
+        code
     }
 }
