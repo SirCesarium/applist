@@ -2,7 +2,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use applist_core::desktop::plan_launch;
+use applist_core::desktop::{LaunchRequest, launch_actions, plan_launch_with};
 use clap::Args;
 use console::style;
 
@@ -27,6 +27,18 @@ pub struct Launch {
     /// Print the command without executing it
     #[arg(long)]
     dry_run: bool,
+
+    /// Desktop action to run (list them with --list-actions)
+    #[arg(long)]
+    action: Option<String>,
+
+    /// URI or path argument passed to Exec (%u, %U, %f, %F)
+    #[arg(long = "uri", value_name = "URI")]
+    uris: Vec<String>,
+
+    /// List the entry's desktop actions and exit
+    #[arg(long)]
+    list_actions: bool,
 }
 
 fn find_in_path(program: &str) -> Option<PathBuf> {
@@ -95,10 +107,62 @@ impl Launch {
             }
         };
 
-        let plan = match plan_launch(&app) {
+        if self.list_actions {
+            let actions = match launch_actions(&app) {
+                Ok(actions) => actions,
+                Err(error) => {
+                    eprintln!("{} {error}", style("error:").red().bold());
+                    return ExitCode::FAILURE;
+                }
+            };
+
+            if actions.is_empty() {
+                println!(
+                    "No desktop actions for {} [{}]",
+                    app.name.as_deref().unwrap_or("Unnamed"),
+                    app.id
+                );
+                return ExitCode::SUCCESS;
+            }
+
+            let id_width = actions
+                .iter()
+                .map(|action| action.id.chars().count())
+                .max()
+                .unwrap_or(0)
+                .max("ID".len());
+            let name_width = actions
+                .iter()
+                .map(|action| action.name.as_deref().unwrap_or("").chars().count())
+                .max()
+                .unwrap_or(0)
+                .max("Name".len());
+
+            println!(
+                "{}  {}",
+                style(format!("{:<id_width$}", "ID")).bold(),
+                style(format!("{:<name_width$}", "Name")).bold()
+            );
+
+            for action in actions {
+                println!(
+                    "{}  {}",
+                    style(format!("{:<id_width$}", action.id)).cyan().bold(),
+                    action.name.as_deref().unwrap_or("-"),
+                );
+            }
+
+            return ExitCode::SUCCESS;
+        }
+
+        let request = LaunchRequest {
+            action: self.action.clone(),
+            uris: self.uris.clone(),
+        };
+        let plan = match plan_launch_with(&app, &request) {
             Ok(plan) => plan,
-            Err(message) => {
-                eprintln!("{} {message}", style("error:").red().bold());
+            Err(error) => {
+                eprintln!("{} {error}", style("error:").red().bold());
                 return ExitCode::FAILURE;
             }
         };

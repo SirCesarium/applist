@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use freedesktop_icons::{default_theme_gtk, lookup};
 use image::ImageReader;
@@ -142,6 +144,65 @@ pub fn load_icon(icon: &str, max_size: u32) -> Option<IconImage> {
     load_icon_file(&path, max_size)
 }
 
+/// Thread-safe cache of decoded RGBA icons keyed by file path and target size.
+#[derive(Debug, Default)]
+pub struct IconCache {
+    entries: Mutex<HashMap<(PathBuf, u32), Arc<IconImage>>>,
+}
+
+impl IconCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resolves an Icon value from a .desktop file and returns a cached RGBA image.
+    pub fn load_resolved(&self, icon: &str, max_size: u32) -> Option<Arc<IconImage>> {
+        let path = resolve_raster_icon(icon)?;
+
+        self.load_file(&path, max_size)
+    }
+
+    /// Loads an icon file from disk, returning the cached image when available.
+    pub fn load_file(&self, path: &Path, max_size: u32) -> Option<Arc<IconImage>> {
+        let max_size = max_size.max(1);
+        let key = (path.to_path_buf(), max_size);
+
+        if let Ok(entries) = self.entries.lock() {
+            if let Some(cached) = entries.get(&key) {
+                return Some(cached.clone());
+            }
+        }
+
+        let image = Arc::new(load_icon_file(path, max_size)?);
+
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.insert(key, image.clone());
+        }
+
+        Some(image)
+    }
+
+    /// Removes all cached icons.
+    pub fn clear(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
+
+    /// Number of cached icon variants.
+    pub fn len(&self) -> usize {
+        self.entries
+            .lock()
+            .map(|entries| entries.len())
+            .unwrap_or(0)
+    }
+
+    /// Returns true when nothing is cached.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -150,7 +211,7 @@ mod tests {
 
     use image::{DynamicImage, Rgba, RgbaImage};
 
-    use super::load_icon_file;
+    use super::{IconCache, load_icon_file};
 
     fn temp_dir() -> PathBuf {
         let nanos = SystemTime::now()
@@ -176,6 +237,34 @@ mod tests {
         assert_eq!(icon.height, 16);
         assert_eq!(icon.rgba.len(), 32 * 16 * 4);
         assert_eq!(&icon.rgba[..4], &[255, 0, 0, 255]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn caches_decoded_icons_by_path_and_size() {
+        let dir = temp_dir();
+        let path = dir.join("icon.png");
+        let image = RgbaImage::from_pixel(64, 64, Rgba([0, 128, 255, 255]));
+        DynamicImage::ImageRgba8(image).save(&path).unwrap();
+
+        let cache = IconCache::new();
+        let first = cache.load_file(&path, 32).unwrap();
+        let second = cache.load_file(&path, 32).unwrap();
+
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        assert_eq!(cache.len(), 1);
+        assert!(!cache.is_empty());
+
+        let other_size = cache.load_file(&path, 48).unwrap();
+
+        assert!(!std::sync::Arc::ptr_eq(&first, &other_size));
+        assert_eq!(other_size.width, 48);
+        assert_eq!(cache.len(), 2);
+
+        cache.clear();
+
+        assert!(cache.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
     }

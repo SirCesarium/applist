@@ -32,6 +32,22 @@ pub enum LaunchError {
     MissingTryExec(String),
     #[error("Exec program not found or not executable: {0}")]
     MissingProgram(String),
+    #[error("{id} has no desktop action '{action}'")]
+    UnknownAction { id: String, action: String },
+}
+
+/// Optional launch parameters: a desktop action and URI/file arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchRequest {
+    pub action: Option<String>,
+    pub uris: Vec<String>,
+}
+
+/// A desktop action exposed by an application.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchAction {
+    pub id: String,
+    pub name: Option<String>,
 }
 
 /// Resolved command needed to launch a desktop application.
@@ -42,6 +58,7 @@ pub struct LaunchPlan {
     pub args: Vec<String>,
     pub terminal: bool,
     pub working_dir: Option<PathBuf>,
+    pub action: Option<String>,
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -133,42 +150,49 @@ fn expand_icon_field(exec: &str) -> String {
     output
 }
 
-/// Builds a launch command from a desktop entry without executing it.
-pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, LaunchError> {
+fn parse_desktop(entry: &DesktopEntry) -> Result<FreedesktopEntry, LaunchError> {
     let locales = get_languages_from_env();
-    let mut desktop =
-        FreedesktopEntry::from_path(&entry.path, Some(&locales)).map_err(|source| {
-            LaunchError::Parse {
-                path: entry.path.clone(),
-                source,
-            }
-        })?;
 
-    let raw_exec = desktop
-        .exec()
-        .ok_or_else(|| LaunchError::MissingExec(entry.id.clone()))?
-        .to_string();
-    let expanded_exec = if desktop.icon().is_some() {
-        expand_icon_field(&raw_exec)
-    } else {
-        raw_exec.clone()
-    };
+    FreedesktopEntry::from_path(&entry.path, Some(&locales)).map_err(|source| LaunchError::Parse {
+        path: entry.path.clone(),
+        source,
+    })
+}
 
-    if expanded_exec != raw_exec {
-        desktop.add_desktop_entry("Exec".to_string(), expanded_exec);
+/// Lists the desktop actions declared by an entry.
+pub fn launch_actions(entry: &DesktopEntry) -> Result<Vec<LaunchAction>, LaunchError> {
+    let locales = get_languages_from_env();
+    let desktop = parse_desktop(entry)?;
+    let actions = desktop.actions().unwrap_or_default();
+    let mut result = Vec::new();
+
+    for action in actions {
+        if action.trim().is_empty() {
+            continue;
+        }
+
+        let name = desktop
+            .action_name(action, &locales)
+            .map(|name| name.into_owned());
+
+        result.push(LaunchAction {
+            id: action.to_string(),
+            name,
+        });
     }
 
-    let uris: &[&str] = &[];
-    let args = desktop
-        .parse_exec_with_uris(uris, &locales)
-        .map_err(|source| LaunchError::InvalidExec {
-            id: entry.id.clone(),
-            source,
-        })?;
+    Ok(result)
+}
+
+fn validate_program(
+    desktop: &FreedesktopEntry,
+    args: Vec<String>,
+    id: &str,
+) -> Result<(String, Vec<String>), LaunchError> {
     let mut args = args.into_iter();
     let program = args
         .next()
-        .ok_or_else(|| LaunchError::EmptyExec(entry.id.clone()))?;
+        .ok_or_else(|| LaunchError::EmptyExec(id.to_string()))?;
 
     if let Some(try_exec) = desktop.try_exec() {
         if !executable_exists(try_exec) {
@@ -180,13 +204,74 @@ pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, LaunchError> {
         return Err(LaunchError::MissingProgram(program));
     }
 
+    Ok((program, args.collect()))
+}
+
+/// Builds a launch command with an optional desktop action and URI arguments.
+pub fn plan_launch_with(
+    entry: &DesktopEntry,
+    request: &LaunchRequest,
+) -> Result<LaunchPlan, LaunchError> {
+    let locales = get_languages_from_env();
+    let mut desktop = parse_desktop(entry)?;
+    let uris: Vec<&str> = request.uris.iter().map(String::as_str).collect();
+
+    let (program, args) = if let Some(action) = &request.action {
+        let actions = desktop.actions().unwrap_or_default();
+
+        if !actions.iter().any(|available| available == action) {
+            return Err(LaunchError::UnknownAction {
+                id: entry.id.clone(),
+                action: action.clone(),
+            });
+        }
+
+        let args = desktop
+            .parse_exec_action_with_uris(action, &uris, &locales)
+            .map_err(|source| LaunchError::InvalidExec {
+                id: entry.id.clone(),
+                source,
+            })?;
+
+        validate_program(&desktop, args, &entry.id)?
+    } else {
+        let raw_exec = desktop
+            .exec()
+            .ok_or_else(|| LaunchError::MissingExec(entry.id.clone()))?
+            .to_string();
+        let expanded_exec = if desktop.icon().is_some() {
+            expand_icon_field(&raw_exec)
+        } else {
+            raw_exec.clone()
+        };
+
+        if expanded_exec != raw_exec {
+            desktop.add_desktop_entry("Exec".to_string(), expanded_exec);
+        }
+
+        let args = desktop
+            .parse_exec_with_uris(&uris, &locales)
+            .map_err(|source| LaunchError::InvalidExec {
+                id: entry.id.clone(),
+                source,
+            })?;
+
+        validate_program(&desktop, args, &entry.id)?
+    };
+
     Ok(LaunchPlan {
         id: entry.id.clone(),
         program,
-        args: args.collect(),
+        args,
         terminal: desktop.terminal(),
         working_dir: desktop.path().map(PathBuf::from),
+        action: request.action.clone(),
     })
+}
+
+/// Builds a launch command from a desktop entry without executing it.
+pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, LaunchError> {
+    plan_launch_with(entry, &LaunchRequest::default())
 }
 
 #[cfg(test)]
@@ -195,7 +280,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::plan_launch;
+    use super::{LaunchRequest, launch_actions, plan_launch, plan_launch_with};
     use crate::desktop::DesktopEntry;
 
     fn temp_dir() -> PathBuf {
@@ -281,6 +366,56 @@ mod tests {
         let plan = plan_launch(&entry_for(&path)).unwrap();
 
         assert_eq!(plan.args, ["--flag"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn passes_uris_and_reads_desktop_actions() {
+        let dir = temp_dir();
+        let path = dir.join("test.desktop");
+        fs::write(
+            &path,
+            "[Desktop Entry]\nType=Application\nName=Test App\nIcon=test-icon\nExec=echo %U %i\nActions=open;edit;\n\n[Desktop Action open]\nName=Open\nExec=echo open %u\n\n[Desktop Action edit]\nName=Edit\nExec=echo edit %f\n",
+        )
+        .unwrap();
+        let app = entry_for(&path);
+
+        let request = LaunchRequest {
+            action: None,
+            uris: vec!["file:///tmp/a b".to_string()],
+        };
+        let plan = plan_launch_with(&app, &request).unwrap();
+
+        assert_eq!(plan.args, ["file:///tmp/a b", "--icon", "test-icon"]);
+        assert_eq!(plan.action, None);
+
+        let action_request = LaunchRequest {
+            action: Some("open".to_string()),
+            uris: vec!["file:///tmp/doc".to_string()],
+        };
+        let action_plan = plan_launch_with(&app, &action_request).unwrap();
+
+        assert_eq!(action_plan.program, "echo");
+        assert_eq!(action_plan.args, ["open", "file:///tmp/doc"]);
+        assert_eq!(action_plan.action.as_deref(), Some("open"));
+
+        let actions = launch_actions(&app).unwrap();
+
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0].id, "open");
+        assert_eq!(actions[0].name.as_deref(), Some("Open"));
+
+        let unknown = plan_launch_with(
+            &app,
+            &LaunchRequest {
+                action: Some("missing".to_string()),
+                uris: Vec::new(),
+            },
+        )
+        .unwrap_err();
+
+        assert!(unknown.to_string().contains("missing"));
 
         let _ = fs::remove_dir_all(&dir);
     }

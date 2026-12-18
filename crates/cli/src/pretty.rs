@@ -2,7 +2,7 @@ use std::env;
 use std::path::Path;
 use std::process::ExitCode;
 
-use applist_core::desktop::{DesktopEntry, load_icon_file, resolve_raster_icon};
+use applist_core::desktop::{DesktopEntry, IconCache, resolve_raster_icon};
 use crossterm::terminal::window_size;
 use image::{DynamicImage, Rgba, RgbaImage, imageops};
 use viuer::{Config, KittySupport, get_kitty_support, print};
@@ -31,9 +31,9 @@ fn cell_ratio() -> f64 {
     cell_height / cell_width
 }
 
-fn load_icon(path: &Path) -> Option<DynamicImage> {
-    let icon = load_icon_file(path, ICON_PIXELS)?;
-    let rgba = RgbaImage::from_raw(icon.width, icon.height, icon.rgba)?;
+fn load_icon(cache: &IconCache, path: &Path) -> Option<DynamicImage> {
+    let icon = cache.load_file(path, ICON_PIXELS)?;
+    let rgba = RgbaImage::from_raw(icon.width, icon.height, icon.rgba.clone())?;
 
     Some(DynamicImage::ImageRgba8(rgba))
 }
@@ -54,7 +54,7 @@ fn icon_canvas(image: DynamicImage, columns: usize, ratio: f64) -> DynamicImage 
     DynamicImage::ImageRgba8(canvas)
 }
 
-fn render_icon(app: &DesktopEntry, columns: usize, ratio: f64) -> bool {
+fn render_icon(cache: &IconCache, app: &DesktopEntry, columns: usize, ratio: f64) -> bool {
     let Some(path) = app
         .icon
         .as_deref()
@@ -64,7 +64,7 @@ fn render_icon(app: &DesktopEntry, columns: usize, ratio: f64) -> bool {
         return false;
     };
 
-    let Some(image) = load_icon(&path) else {
+    let Some(image) = load_icon(cache, &path) else {
         return false;
     };
 
@@ -117,6 +117,7 @@ pub fn print_apps(apps: &[DesktopEntry]) -> ExitCode {
 
     let ratio = cell_ratio();
     let icon_cols = ratio.round().max(1.0) as usize;
+    let cache = IconCache::new();
     let text_offset = LEFT_PADDING + icon_cols + ICON_GAP;
 
     println!(
@@ -128,7 +129,7 @@ pub fn print_apps(apps: &[DesktopEntry]) -> ExitCode {
         let name = app.name.as_deref().unwrap_or("Unnamed");
         print!("{:LEFT_PADDING$}", "");
 
-        if render_icon(app, icon_cols, ratio) {
+        if render_icon(&cache, app, icon_cols, ratio) {
             print!("\x1b[1A\r\x1b[{text_offset}C");
         } else {
             print!("{:width$}", "", width = icon_cols + ICON_GAP);

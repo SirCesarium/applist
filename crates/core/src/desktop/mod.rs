@@ -15,10 +15,14 @@ pub mod watch;
 pub use discovery::{applications, applications_in_dir};
 pub use entry::DesktopEntry;
 pub use icon::{
-    IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon, resolve_raster_icon,
+    IconCache, IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon,
+    resolve_raster_icon,
 };
 pub use kind::kind_for;
-pub use launch::{LaunchError, LaunchPlan, plan_launch};
+pub use launch::{
+    LaunchAction, LaunchError, LaunchPlan, LaunchRequest, launch_actions, plan_launch,
+    plan_launch_with,
+};
 pub use overrides::{
     AppOverride, OverrideError, OverrideKind, OverrideRemoval, list_overrides, list_overrides_in,
     remove_override,
