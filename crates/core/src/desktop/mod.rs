@@ -25,7 +25,7 @@ pub use overrides::{
 };
 pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;
-pub use registry::{AppRegistry, LookupError};
+pub use registry::{AppRegistry, LookupError, RegistryWatcher};
 pub use source::source_for_path;
 pub use uninstall::{UninstallError, UninstallPlan, plan_uninstall};
 pub use visibility::{

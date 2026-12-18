@@ -1,9 +1,13 @@
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
 use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
 use thiserror::Error;
 
 use super::DesktopEntry;
 use super::discovery::applications;
+use super::watch::AppWatcher;
 
 /// Result of looking up an application by its desktop entry ID.
 #[derive(Debug, Error)]
@@ -17,8 +21,13 @@ pub enum LookupError {
     },
 }
 
+/// Keeps filesystem watches alive and streams refreshed registries to a GUI.
+pub struct RegistryWatcher {
+    _watcher: AppWatcher,
+}
+
 /// Cached view over discovered applications, reusable by CLI and GUI frontends.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct AppRegistry {
     apps: Vec<DesktopEntry>,
 }
@@ -60,6 +69,39 @@ impl AppRegistry {
     pub fn suggestions(&self, query: &str, limit: usize) -> Vec<&DesktopEntry> {
         suggestions(&self.apps, query, limit)
     }
+
+    /// Watches XDG application directories and sends a refreshed registry after changes.
+    ///
+    /// The initial registry is `self`; subsequent snapshots arrive on the returned
+    /// receiver. Dropping the watcher stops the background refresh thread.
+    pub fn watch(&self) -> Result<(RegistryWatcher, Receiver<AppRegistry>), notify::Error> {
+        let (watcher, changes) = AppWatcher::watch()?;
+
+        Ok(spawn_refresh(watcher, changes, applications))
+    }
+}
+
+fn spawn_refresh<F>(
+    watcher: AppWatcher,
+    changes: Receiver<()>,
+    load: F,
+) -> (RegistryWatcher, Receiver<AppRegistry>)
+where
+    F: Fn() -> Vec<DesktopEntry> + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel();
+
+    thread::spawn(move || {
+        while changes.recv().is_ok() {
+            let registry = AppRegistry::from_apps(load());
+
+            if tx.send(registry).is_err() {
+                break;
+            }
+        }
+    });
+
+    (RegistryWatcher { _watcher: watcher }, rx)
 }
 
 fn score(matcher: &SkimMatcherV2, entry: &DesktopEntry, query: &str) -> Option<i64> {
@@ -198,5 +240,47 @@ mod tests {
         let registry = AppRegistry::default();
 
         assert!(matches!(registry.find("  "), Err(LookupError::EmptyQuery)));
+    }
+
+    #[test]
+    fn watcher_streams_refreshed_registry_after_fs_change() {
+        use std::fs;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        use super::spawn_refresh;
+        use crate::desktop::watch::watch_dirs;
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("applist-reg-{}-{nanos}", std::process::id()));
+
+        fs::create_dir_all(&dir).unwrap();
+
+        let (watcher, changes) = watch_dirs(vec![dir.clone()]).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let (guard, rx) = spawn_refresh(watcher, changes, move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+
+            vec![entry("refreshed", "Refreshed", None)]
+        });
+
+        fs::write(
+            dir.join("trigger.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Trigger\nExec=true\n",
+        )
+        .unwrap();
+
+        let refreshed = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+
+        assert_eq!(refreshed.apps()[0].id, "refreshed");
+        assert!(calls.load(Ordering::SeqCst) >= 1);
+
+        drop(guard);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
