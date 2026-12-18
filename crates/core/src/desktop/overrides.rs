@@ -1,11 +1,26 @@
-use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+use thiserror::Error;
 
 use super::discovery::{files_with_ids, search_dirs};
 use super::visibility::{
-    APPLIST_KEY, OVERRIDE_KEY, PREV_NODISPLAY_KEY, entry_key, local_apps_dir, remove_entry_key,
-    restore_no_display,
+    APPLIST_KEY, OVERRIDE_KEY, PREV_NODISPLAY_KEY, VisibilityError, entry_key, local_apps_dir,
+    read_file, remove_entry_key, restore_no_display, write_file,
 };
+
+/// Errors produced while removing an applist-managed override.
+#[derive(Debug, Error)]
+pub enum OverrideError {
+    #[error(transparent)]
+    Visibility(#[from] VisibilityError),
+    #[error("failed to remove {}: {source}", path.display())]
+    Remove {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+}
 
 /// How an applist-managed override relates to the original entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +94,7 @@ pub fn list_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<AppOverride> 
 
     for (raw_id, path) in files_with_ids(apps_dir) {
         let id = normalize_id(&raw_id).to_string();
-        let Ok(content) = fs::read_to_string(&path) else {
+        let Ok(content) = read_file(&path) else {
             continue;
         };
         let Some(mode) = entry_key(&content, APPLIST_KEY) else {
@@ -122,17 +137,18 @@ pub fn list_overrides() -> Vec<AppOverride> {
 }
 
 /// Removes an applist-managed override, restoring in-place edits to their previous value.
-pub fn remove_override(over: &AppOverride) -> Result<OverrideRemoval, String> {
+pub fn remove_override(over: &AppOverride) -> Result<OverrideRemoval, OverrideError> {
     match over.kind {
         OverrideKind::Generated => {
-            fs::remove_file(&over.path)
-                .map_err(|error| format!("failed to remove {}: {error}", over.path.display()))?;
+            std::fs::remove_file(&over.path).map_err(|source| OverrideError::Remove {
+                path: over.path.clone(),
+                source,
+            })?;
 
             Ok(OverrideRemoval::DeletedOverride(over.path.clone()))
         }
         OverrideKind::InPlace => {
-            let content = fs::read_to_string(&over.path)
-                .map_err(|error| format!("failed to read {}: {error}", over.path.display()))?;
+            let content = read_file(&over.path)?;
             let previous =
                 entry_key(&content, PREV_NODISPLAY_KEY).unwrap_or_else(|| "unset".to_string());
             let updated = restore_no_display(&content, &previous)?;
@@ -141,8 +157,7 @@ pub fn remove_override(over: &AppOverride) -> Result<OverrideRemoval, String> {
             let updated = remove_entry_key(&updated, OVERRIDE_KEY)?;
 
             if updated != content {
-                fs::write(&over.path, updated)
-                    .map_err(|error| format!("failed to write {}: {error}", over.path.display()))?;
+                write_file(&over.path, &updated)?;
             }
 
             Ok(OverrideRemoval::RestoredInPlace {

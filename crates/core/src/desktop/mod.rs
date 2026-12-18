@@ -18,16 +18,18 @@ pub use icon::{
     IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon, resolve_raster_icon,
 };
 pub use kind::kind_for;
-pub use launch::{LaunchPlan, plan_launch};
+pub use launch::{LaunchError, LaunchPlan, plan_launch};
 pub use overrides::{
-    AppOverride, OverrideKind, OverrideRemoval, list_overrides, list_overrides_in, remove_override,
+    AppOverride, OverrideError, OverrideKind, OverrideRemoval, list_overrides, list_overrides_in,
+    remove_override,
 };
 pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;
 pub use registry::{AppRegistry, LookupError};
 pub use source::source_for_path;
-pub use uninstall::{UninstallPlan, plan_uninstall};
+pub use uninstall::{UninstallError, UninstallPlan, plan_uninstall};
 pub use visibility::{
-    Visibility, VisibilityAction, VisibilityOutcome, set_visibility, set_visibility_in,
+    Visibility, VisibilityAction, VisibilityError, VisibilityOutcome, set_visibility,
+    set_visibility_in,
 };
 pub use watch::{AppWatcher, watch_dirs};

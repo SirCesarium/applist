@@ -2,9 +2,37 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use freedesktop_desktop_entry::{DesktopEntry as FreedesktopEntry, get_languages_from_env};
+use freedesktop_desktop_entry::{
+    DecodeError, DesktopEntry as FreedesktopEntry, ExecError, get_languages_from_env,
+};
+use thiserror::Error;
 
 use super::entry::DesktopEntry;
+
+/// Errors produced while resolving an application's launch command.
+#[derive(Debug, Error)]
+pub enum LaunchError {
+    #[error("failed to parse {}: {source}", path.display())]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: DecodeError,
+    },
+    #[error("{0} has no Exec entry")]
+    MissingExec(String),
+    #[error("invalid Exec for {id}: {source}")]
+    InvalidExec {
+        id: String,
+        #[source]
+        source: ExecError,
+    },
+    #[error("{0} has an empty Exec entry")]
+    EmptyExec(String),
+    #[error("TryExec not found or not executable: {0}")]
+    MissingTryExec(String),
+    #[error("Exec program not found or not executable: {0}")]
+    MissingProgram(String),
+}
 
 /// Resolved command needed to launch a desktop application.
 #[derive(Debug, Clone)]
@@ -106,14 +134,19 @@ fn expand_icon_field(exec: &str) -> String {
 }
 
 /// Builds a launch command from a desktop entry without executing it.
-pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, String> {
+pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, LaunchError> {
     let locales = get_languages_from_env();
-    let mut desktop = FreedesktopEntry::from_path(&entry.path, Some(&locales))
-        .map_err(|error| format!("failed to parse {}: {error}", entry.path.display()))?;
+    let mut desktop =
+        FreedesktopEntry::from_path(&entry.path, Some(&locales)).map_err(|source| {
+            LaunchError::Parse {
+                path: entry.path.clone(),
+                source,
+            }
+        })?;
 
     let raw_exec = desktop
         .exec()
-        .ok_or_else(|| format!("{} has no Exec entry", entry.id))?
+        .ok_or_else(|| LaunchError::MissingExec(entry.id.clone()))?
         .to_string();
     let expanded_exec = if desktop.icon().is_some() {
         expand_icon_field(&raw_exec)
@@ -128,22 +161,23 @@ pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, String> {
     let uris: &[&str] = &[];
     let args = desktop
         .parse_exec_with_uris(uris, &locales)
-        .map_err(|error| format!("invalid Exec for {}: {error}", entry.id))?;
+        .map_err(|source| LaunchError::InvalidExec {
+            id: entry.id.clone(),
+            source,
+        })?;
     let mut args = args.into_iter();
     let program = args
         .next()
-        .ok_or_else(|| format!("{} has an empty Exec entry", entry.id))?;
+        .ok_or_else(|| LaunchError::EmptyExec(entry.id.clone()))?;
 
     if let Some(try_exec) = desktop.try_exec() {
         if !executable_exists(try_exec) {
-            return Err(format!("TryExec not found or not executable: {try_exec}"));
+            return Err(LaunchError::MissingTryExec(try_exec.to_string()));
         }
     }
 
     if !executable_exists(&program) {
-        return Err(format!(
-            "Exec program not found or not executable: {program}"
-        ));
+        return Err(LaunchError::MissingProgram(program));
     }
 
     Ok(LaunchPlan {
@@ -229,7 +263,7 @@ mod tests {
 
         let error = plan_launch(&entry_for(&path)).unwrap_err();
 
-        assert!(error.contains("TryExec"));
+        assert!(error.to_string().contains("TryExec"));
 
         let _ = fs::remove_dir_all(&dir);
     }

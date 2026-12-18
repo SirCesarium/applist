@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use applist_core::desktop::{
-    AppOverride, OverrideKind, OverrideRemoval, list_overrides, remove_override,
+    AppOverride, OverrideError, OverrideKind, OverrideRemoval, list_overrides, remove_override,
 };
 use clap::{Args, Subcommand};
 use console::style;
@@ -132,7 +132,7 @@ fn print_list(overrides: &[AppOverride]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn remove_one(entry: &AppOverride) -> Result<OverrideRemoval, String> {
+fn remove_one(entry: &AppOverride) -> Result<OverrideRemoval, OverrideError> {
     remove_override(entry)
 }
 

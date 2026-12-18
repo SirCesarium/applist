@@ -1,5 +1,8 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+use thiserror::Error;
 
 use super::discovery::data_home;
 use super::entry::DesktopEntry;
@@ -8,6 +11,53 @@ pub(crate) const APPLIST_KEY: &str = "X-APPLIST";
 pub(crate) const PREV_NODISPLAY_KEY: &str = "X-APPLIST-PREV-NODISPLAY";
 pub(crate) const OVERRIDE_KEY: &str = "X-APPLIST-OVERRIDE";
 const NODISPLAY_KEY: &str = "NoDisplay";
+
+/// Errors produced while changing or restoring desktop entry visibility.
+#[derive(Debug, Error)]
+pub enum VisibilityError {
+    #[error("cannot determine XDG data home")]
+    DataHome,
+    #[error("missing [Desktop Entry] section")]
+    MissingSection,
+    #[error("failed to read {}: {source}", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("failed to write {}: {source}", path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("failed to remove {}: {source}", path.display())]
+    Remove {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("failed to create {}: {source}", path.display())]
+    Create {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+}
+
+pub(crate) fn read_file(path: &Path) -> Result<String, VisibilityError> {
+    fs::read_to_string(path).map_err(|source| VisibilityError::Read {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+pub(crate) fn write_file(path: &Path, content: &str) -> Result<(), VisibilityError> {
+    fs::write(path, content).map_err(|source| VisibilityError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
+}
 
 /// Desired visibility for an application entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,8 +95,8 @@ pub struct VisibilityOutcome {
     pub shadows: Option<PathBuf>,
 }
 
-pub(crate) fn local_apps_dir() -> Result<PathBuf, String> {
-    let data_home = data_home().ok_or_else(|| "cannot determine XDG data home".to_string())?;
+pub(crate) fn local_apps_dir() -> Result<PathBuf, VisibilityError> {
+    let data_home = data_home().ok_or(VisibilityError::DataHome)?;
 
     Ok(data_home.join("applications"))
 }
@@ -104,7 +154,11 @@ fn rewrite_with_newline(content: &str, lines: Vec<String>) -> String {
 }
 
 /// Sets or updates a key in the `[Desktop Entry]` section.
-pub(crate) fn set_entry_key(content: &str, key: &str, value: &str) -> Result<String, String> {
+pub(crate) fn set_entry_key(
+    content: &str,
+    key: &str,
+    value: &str,
+) -> Result<String, VisibilityError> {
     let mut output = Vec::new();
     let mut in_desktop_entry = false;
     let mut found_section = false;
@@ -137,7 +191,7 @@ pub(crate) fn set_entry_key(content: &str, key: &str, value: &str) -> Result<Str
     }
 
     if !found_section {
-        return Err("missing [Desktop Entry] section".to_string());
+        return Err(VisibilityError::MissingSection);
     }
 
     if !found_key {
@@ -153,7 +207,7 @@ pub(crate) fn set_entry_key(content: &str, key: &str, value: &str) -> Result<Str
 }
 
 /// Removes every occurrence of a key from the `[Desktop Entry]` section.
-pub(crate) fn remove_entry_key(content: &str, key: &str) -> Result<String, String> {
+pub(crate) fn remove_entry_key(content: &str, key: &str) -> Result<String, VisibilityError> {
     let mut output = Vec::new();
     let mut in_desktop_entry = false;
     let mut found_section = false;
@@ -180,19 +234,19 @@ pub(crate) fn remove_entry_key(content: &str, key: &str) -> Result<String, Strin
     }
 
     if !found_section {
-        return Err("missing [Desktop Entry] section".to_string());
+        return Err(VisibilityError::MissingSection);
     }
 
     Ok(rewrite_with_newline(content, output))
 }
 
-fn set_no_display(content: &str, hidden: bool) -> Result<String, String> {
+fn set_no_display(content: &str, hidden: bool) -> Result<String, VisibilityError> {
     let value = if hidden { "true" } else { "false" };
 
     set_entry_key(content, NODISPLAY_KEY, value)
 }
 
-pub(crate) fn restore_no_display(content: &str, previous: &str) -> Result<String, String> {
+pub(crate) fn restore_no_display(content: &str, previous: &str) -> Result<String, VisibilityError> {
     match previous {
         "true" => set_entry_key(content, NODISPLAY_KEY, "true"),
         "false" => set_entry_key(content, NODISPLAY_KEY, "false"),
@@ -212,21 +266,19 @@ fn effective_no_display(content: &str) -> bool {
     entry_key(content, NODISPLAY_KEY).as_deref() == Some("true")
 }
 
-fn write_if_changed(path: &Path, content: &str) -> Result<bool, String> {
-    let current = fs::read_to_string(path)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+fn write_if_changed(path: &Path, content: &str) -> Result<bool, VisibilityError> {
+    let current = read_file(path)?;
 
     if current == content {
         return Ok(false);
     }
 
-    fs::write(path, content)
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    write_file(path, content)?;
 
     Ok(true)
 }
 
-fn mark_in_place(content: &str, visibility: Visibility) -> Result<String, String> {
+fn mark_in_place(content: &str, visibility: Visibility) -> Result<String, VisibilityError> {
     let previous = entry_key(content, PREV_NODISPLAY_KEY)
         .unwrap_or_else(|| original_no_display_value(content).to_string());
     let content = set_entry_key(content, PREV_NODISPLAY_KEY, &previous)?;
@@ -235,7 +287,7 @@ fn mark_in_place(content: &str, visibility: Visibility) -> Result<String, String
     set_no_display(&content, visibility == Visibility::Hidden)
 }
 
-fn clear_in_place_marks(content: &str, restore_previous: bool) -> Result<String, String> {
+fn clear_in_place_marks(content: &str, restore_previous: bool) -> Result<String, VisibilityError> {
     let content = if restore_previous {
         let previous =
             entry_key(content, PREV_NODISPLAY_KEY).unwrap_or_else(|| "unset".to_string());
@@ -255,9 +307,8 @@ fn set_in_place_visibility(
     id: &str,
     path: &Path,
     visibility: Visibility,
-) -> Result<VisibilityOutcome, String> {
-    let content = fs::read_to_string(path)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+) -> Result<VisibilityOutcome, VisibilityError> {
+    let content = read_file(path)?;
     let managed = entry_key(&content, APPLIST_KEY).is_some();
     let previously_hidden = effective_no_display(&content);
     let desired_hidden = visibility == Visibility::Hidden;
@@ -306,9 +357,8 @@ fn set_generated_override_visibility(
     path: &Path,
     visibility: Visibility,
     shadows: Option<PathBuf>,
-) -> Result<VisibilityOutcome, String> {
-    let content = fs::read_to_string(path)
-        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+) -> Result<VisibilityOutcome, VisibilityError> {
+    let content = read_file(path)?;
 
     if visibility == Visibility::Visible {
         let original_visible = shadows
@@ -317,8 +367,10 @@ fn set_generated_override_visibility(
             .is_some_and(|shadow_content| !effective_no_display(&shadow_content));
 
         if original_visible {
-            fs::remove_file(path)
-                .map_err(|error| format!("failed to remove {}: {error}", path.display()))?;
+            fs::remove_file(path).map_err(|source| VisibilityError::Remove {
+                path: path.to_path_buf(),
+                source,
+            })?;
 
             return Ok(VisibilityOutcome {
                 id: id.to_string(),
@@ -352,20 +404,20 @@ fn create_override(
     source: &Path,
     target: &Path,
     visibility: Visibility,
-) -> Result<VisibilityOutcome, String> {
-    let content = fs::read_to_string(source)
-        .map_err(|error| format!("failed to read {}: {error}", source.display()))?;
+) -> Result<VisibilityOutcome, VisibilityError> {
+    let content = read_file(source)?;
     let content = set_no_display(&content, visibility == Visibility::Hidden)?;
     let content = set_entry_key(&content, APPLIST_KEY, visibility.as_str())?;
     let content = set_entry_key(&content, OVERRIDE_KEY, "1")?;
 
     if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|source| VisibilityError::Create {
+            path: parent.to_path_buf(),
+            source,
+        })?;
     }
 
-    fs::write(target, content)
-        .map_err(|error| format!("failed to write {}: {error}", target.display()))?;
+    write_file(target, &content)?;
 
     Ok(VisibilityOutcome {
         id: id.to_string(),
@@ -381,12 +433,11 @@ pub fn set_visibility_in(
     apps_dir: &Path,
     entry: &DesktopEntry,
     visibility: Visibility,
-) -> Result<VisibilityOutcome, String> {
+) -> Result<VisibilityOutcome, VisibilityError> {
     let local = is_local_entry(&entry.path, apps_dir);
 
     if local {
-        let content = fs::read_to_string(&entry.path)
-            .map_err(|error| format!("failed to read {}: {error}", entry.path.display()))?;
+        let content = read_file(&entry.path)?;
 
         if is_override_file(&content) {
             let shadows = entry.overrides.first().cloned();
@@ -400,8 +451,7 @@ pub fn set_visibility_in(
     let target = apps_dir.join(format!("{}.desktop", entry.id));
 
     if target.exists() {
-        let content = fs::read_to_string(&target)
-            .map_err(|error| format!("failed to read {}: {error}", target.display()))?;
+        let content = read_file(&target)?;
 
         if is_override_file(&content) {
             return set_generated_override_visibility(
@@ -415,8 +465,7 @@ pub fn set_visibility_in(
         return set_in_place_visibility(&entry.id, &target, visibility);
     }
 
-    let source_content = fs::read_to_string(&entry.path)
-        .map_err(|error| format!("failed to read {}: {error}", entry.path.display()))?;
+    let source_content = read_file(&entry.path)?;
     let original_hidden = effective_no_display(&source_content);
 
     if visibility == Visibility::Hidden && original_hidden {
@@ -446,7 +495,7 @@ pub fn set_visibility_in(
 pub fn set_visibility(
     entry: &DesktopEntry,
     visibility: Visibility,
-) -> Result<VisibilityOutcome, String> {
+) -> Result<VisibilityOutcome, VisibilityError> {
     let apps_dir = local_apps_dir()?;
 
     set_visibility_in(&apps_dir, entry, visibility)
