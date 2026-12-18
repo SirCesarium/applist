@@ -1,0 +1,19 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ApplicationWindow window {
+  title: _("Applist");
+  default-width: 480;
+  default-height: 320;
+
+  content: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    content: Adw.StatusPage {
+      icon-name: "application-x-executable-symbolic";
+      title: _("Hello, world!");
+      description: _("Built with Blueprint and libadwaita");
+    };
+  };
+}

@@ -5,3 +5,5 @@ edition.workspace = true
 
 [dependencies]
 applist-core.workspace = true
+gtk.workspace = true
+adw.workspace = true

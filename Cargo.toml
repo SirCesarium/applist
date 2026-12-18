@@ -30,3 +30,7 @@ console = "0.16"
 
 # cli + applist-gtk
 applist-core = { path = "crates/core" }
+
+# applist-gtk
+gtk = { package = "gtk4", version = "0.11" }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
