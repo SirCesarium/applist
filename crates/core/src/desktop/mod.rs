@@ -27,7 +27,11 @@ pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;
 pub use registry::{AppRegistry, LookupError, RegistryWatcher};
 pub use source::source_for_path;
-pub use uninstall::{UninstallError, UninstallPlan, plan_uninstall};
+pub use uninstall::{
+    CommandRunner, ElevatedCommand, ElevationKind, ElevationPolicy, ExecutionReport, ProcessStatus,
+    SystemRunner, UninstallError, UninstallPlan, execute_uninstall, execute_uninstall_with,
+    plan_uninstall, resolve_command,
+};
 pub use visibility::{
     Visibility, VisibilityAction, VisibilityError, VisibilityOutcome, set_visibility,
     set_visibility_in,

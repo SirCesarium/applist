@@ -1,3 +1,5 @@
+use std::env;
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -28,6 +30,22 @@ pub enum UninstallError {
         "package is not in the current nix-env profile; remove it from NixOS, home-manager or nix profile manually"
     )]
     NixNotInProfile,
+    #[error("{} not found in PATH", .0)]
+    ProgramNotFound(String),
+    #[error("root privileges are required and neither pkexec nor sudo is available")]
+    ElevationUnavailable,
+    #[error("authentication was cancelled")]
+    AuthenticationCancelled,
+    #[error("pkexec could not authenticate and sudo fallback is disabled")]
+    PkexecUnavailable,
+    #[error("uninstall command exited with {0}")]
+    CommandFailed(ProcessStatus),
+    #[error("failed to run {}: {source}", program.display())]
+    Spawn {
+        program: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 /// A resolved package-manager command for uninstalling an application.
@@ -195,6 +213,331 @@ pub fn plan_uninstall(
     })
 }
 
+/// How a package-manager command is elevated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElevationKind {
+    Direct,
+    Pkexec,
+    Sudo,
+}
+
+/// Policy controlling privilege escalation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElevationPolicy {
+    pub graphical: bool,
+    pub allow_sudo: bool,
+}
+
+impl ElevationPolicy {
+    /// CLI policy: use pkexec when graphical, falling back to sudo is allowed.
+    pub fn cli(graphical: bool) -> Self {
+        Self {
+            graphical,
+            allow_sudo: true,
+        }
+    }
+
+    /// GUI policy: pkexec only, never fall back to terminal sudo.
+    pub fn gui() -> Self {
+        Self {
+            graphical: true,
+            allow_sudo: false,
+        }
+    }
+}
+
+/// A fully resolved command ready to execute.
+#[derive(Debug, Clone)]
+pub struct ElevatedCommand {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub elevation: ElevationKind,
+}
+
+fn shell_word(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "_-./:=+@%".contains(ch))
+    {
+        return value.to_string();
+    }
+
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+impl ElevatedCommand {
+    /// Shell-quoted representation for display and dry-run output.
+    pub fn command_line(&self) -> String {
+        let mut parts = vec![shell_word(&self.program.to_string_lossy())];
+        parts.extend(self.args.iter().map(|arg| shell_word(arg)));
+
+        parts.join(" ")
+    }
+}
+
+/// Process exit information returned by a [`CommandRunner`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessStatus {
+    pub success: bool,
+    pub code: Option<i32>,
+}
+
+impl fmt::Display for ProcessStatus {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.code {
+            Some(code) => write!(formatter, "exit code {code}"),
+            None => write!(formatter, "terminated by signal"),
+        }
+    }
+}
+
+/// Result of executing an uninstall command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExecutionReport {
+    pub status: ProcessStatus,
+    pub elevation: ElevationKind,
+    pub used_sudo_fallback: bool,
+}
+
+/// Abstraction over process spawning so frontends and tests can supply their own runner.
+pub trait CommandRunner {
+    fn run(&self, program: &Path, args: &[String]) -> io::Result<ProcessStatus>;
+}
+
+/// Runner that executes commands on the current system.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemRunner;
+
+impl CommandRunner for SystemRunner {
+    fn run(&self, program: &Path, args: &[String]) -> io::Result<ProcessStatus> {
+        let status = Command::new(program).args(args).status()?;
+
+        Ok(ProcessStatus {
+            success: status.success(),
+            code: status.code(),
+        })
+    }
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+
+    if !metadata.is_file() {
+        return false;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn find_in_path(program: &str) -> Option<PathBuf> {
+    if program.contains('/') {
+        let path = Path::new(program);
+
+        return is_executable_file(path).then(|| path.to_path_buf());
+    }
+
+    let path = env::var_os("PATH")?;
+
+    env::split_paths(&path)
+        .map(|dir| dir.join(program))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+fn elevated_args(program: &Path, args: &[String]) -> Vec<String> {
+    let mut elevated = vec![program.to_string_lossy().into_owned()];
+    elevated.extend(args.iter().cloned());
+
+    elevated
+}
+
+fn resolve_command_with<F>(
+    plan: &UninstallPlan,
+    policy: ElevationPolicy,
+    lookup: &F,
+) -> Result<ElevatedCommand, UninstallError>
+where
+    F: Fn(&str) -> Option<PathBuf> + ?Sized,
+{
+    let target = lookup(&plan.program)
+        .ok_or_else(|| UninstallError::ProgramNotFound(plan.program.clone()))?;
+
+    if !plan.needs_root {
+        return Ok(ElevatedCommand {
+            program: target,
+            args: plan.args.clone(),
+            elevation: ElevationKind::Direct,
+        });
+    }
+
+    if policy.graphical {
+        if let Some(pkexec) = lookup("pkexec") {
+            return Ok(ElevatedCommand {
+                program: pkexec,
+                args: elevated_args(&target, &plan.args),
+                elevation: ElevationKind::Pkexec,
+            });
+        }
+    }
+
+    if policy.allow_sudo {
+        if let Some(sudo) = lookup("sudo") {
+            return Ok(ElevatedCommand {
+                program: sudo,
+                args: elevated_args(&target, &plan.args),
+                elevation: ElevationKind::Sudo,
+            });
+        }
+    }
+
+    Err(UninstallError::ElevationUnavailable)
+}
+
+/// Resolves the exact command that would be executed, respecting the elevation policy.
+pub fn resolve_command(
+    plan: &UninstallPlan,
+    policy: ElevationPolicy,
+) -> Result<ElevatedCommand, UninstallError> {
+    resolve_command_with(plan, policy, &find_in_path)
+}
+
+fn run_sudo<R, F>(
+    plan: &UninstallPlan,
+    runner: &R,
+    lookup: &F,
+) -> Result<ExecutionReport, UninstallError>
+where
+    R: CommandRunner + ?Sized,
+    F: Fn(&str) -> Option<PathBuf> + ?Sized,
+{
+    let sudo = lookup("sudo").ok_or(UninstallError::ElevationUnavailable)?;
+    let target = lookup(&plan.program)
+        .ok_or_else(|| UninstallError::ProgramNotFound(plan.program.clone()))?;
+    let args = elevated_args(&target, &plan.args);
+    let status = runner
+        .run(&sudo, &args)
+        .map_err(|source| UninstallError::Spawn {
+            program: sudo.clone(),
+            source,
+        })?;
+
+    if status.success {
+        Ok(ExecutionReport {
+            status,
+            elevation: ElevationKind::Sudo,
+            used_sudo_fallback: false,
+        })
+    } else {
+        Err(UninstallError::CommandFailed(status))
+    }
+}
+
+fn execute_with_lookup<R, F>(
+    plan: &UninstallPlan,
+    policy: ElevationPolicy,
+    runner: &R,
+    lookup: &F,
+) -> Result<ExecutionReport, UninstallError>
+where
+    R: CommandRunner + ?Sized,
+    F: Fn(&str) -> Option<PathBuf> + ?Sized,
+{
+    let command = resolve_command_with(plan, policy, lookup)?;
+
+    match command.elevation {
+        ElevationKind::Direct | ElevationKind::Sudo => {
+            let status = runner
+                .run(&command.program, &command.args)
+                .map_err(|source| UninstallError::Spawn {
+                    program: command.program.clone(),
+                    source,
+                })?;
+
+            if status.success {
+                Ok(ExecutionReport {
+                    status,
+                    elevation: command.elevation,
+                    used_sudo_fallback: false,
+                })
+            } else {
+                Err(UninstallError::CommandFailed(status))
+            }
+        }
+        ElevationKind::Pkexec => {
+            let result = runner.run(&command.program, &command.args);
+
+            let needs_fallback = match &result {
+                Ok(status) => status.code == Some(127),
+                Err(_) => true,
+            };
+
+            if needs_fallback {
+                if !policy.allow_sudo {
+                    return match result {
+                        Err(source) => Err(UninstallError::Spawn {
+                            program: command.program,
+                            source,
+                        }),
+                        Ok(_) => Err(UninstallError::PkexecUnavailable),
+                    };
+                }
+
+                let mut report = run_sudo(plan, runner, lookup)?;
+                report.used_sudo_fallback = true;
+
+                return Ok(report);
+            }
+
+            match result {
+                Ok(status) if status.success => Ok(ExecutionReport {
+                    status,
+                    elevation: ElevationKind::Pkexec,
+                    used_sudo_fallback: false,
+                }),
+                Ok(status) if status.code == Some(126) => {
+                    Err(UninstallError::AuthenticationCancelled)
+                }
+                Ok(status) => Err(UninstallError::CommandFailed(status)),
+                Err(source) => Err(UninstallError::Spawn {
+                    program: command.program,
+                    source,
+                }),
+            }
+        }
+    }
+}
+
+/// Executes an uninstall command with the given runner.
+pub fn execute_uninstall_with<R>(
+    plan: &UninstallPlan,
+    policy: ElevationPolicy,
+    runner: &R,
+) -> Result<ExecutionReport, UninstallError>
+where
+    R: CommandRunner + ?Sized,
+{
+    execute_with_lookup(plan, policy, runner, &find_in_path)
+}
+
+/// Executes an uninstall command using the system process runner.
+pub fn execute_uninstall(
+    plan: &UninstallPlan,
+    policy: ElevationPolicy,
+) -> Result<ExecutionReport, UninstallError> {
+    execute_uninstall_with(plan, policy, &SystemRunner)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -298,5 +641,162 @@ mod tests {
         let plan: UninstallPlan = plan_uninstall(&one, &[one.clone(), two.clone()]).unwrap();
 
         assert_eq!(plan.affected, ["vim", "gvim"]);
+    }
+
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::io;
+    use std::path::Path;
+
+    use super::{
+        CommandRunner, ElevationKind, ElevationPolicy, ProcessStatus, UninstallError,
+        execute_with_lookup, resolve_command_with,
+    };
+
+    struct FakeRunner {
+        responses: RefCell<VecDeque<io::Result<ProcessStatus>>>,
+        calls: RefCell<Vec<(PathBuf, Vec<String>)>>,
+    }
+
+    impl FakeRunner {
+        fn new(responses: Vec<io::Result<ProcessStatus>>) -> Self {
+            Self {
+                responses: RefCell::new(responses.into()),
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl CommandRunner for FakeRunner {
+        fn run(&self, program: &Path, args: &[String]) -> io::Result<ProcessStatus> {
+            self.calls
+                .borrow_mut()
+                .push((program.to_path_buf(), args.to_vec()));
+
+            self.responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or_else(|| Err(io::Error::other("no fake response")))
+        }
+    }
+
+    fn lookup(program: &str) -> Option<PathBuf> {
+        match program {
+            "pacman" => Some(PathBuf::from("/bin/pacman")),
+            "pkexec" => Some(PathBuf::from("/bin/pkexec")),
+            "sudo" => Some(PathBuf::from("/bin/sudo")),
+            _ => None,
+        }
+    }
+
+    fn root_plan(needs_root: bool) -> super::UninstallPlan {
+        super::UninstallPlan {
+            id: "vim".to_string(),
+            package: "vim".to_string(),
+            program: "pacman".to_string(),
+            args: vec!["-R".to_string(), "vim".to_string()],
+            needs_root,
+            affected: vec!["vim".to_string()],
+        }
+    }
+
+    fn ok() -> io::Result<ProcessStatus> {
+        Ok(ProcessStatus {
+            success: true,
+            code: Some(0),
+        })
+    }
+
+    #[test]
+    fn resolves_direct_and_pkexec_commands() {
+        let direct =
+            resolve_command_with(&root_plan(false), ElevationPolicy::cli(false), &lookup).unwrap();
+
+        assert_eq!(direct.elevation, ElevationKind::Direct);
+        assert_eq!(direct.program, PathBuf::from("/bin/pacman"));
+        assert_eq!(direct.command_line(), "/bin/pacman -R vim");
+
+        let pkexec =
+            resolve_command_with(&root_plan(true), ElevationPolicy::cli(true), &lookup).unwrap();
+
+        assert_eq!(pkexec.elevation, ElevationKind::Pkexec);
+        assert_eq!(pkexec.program, PathBuf::from("/bin/pkexec"));
+        assert_eq!(pkexec.args, ["/bin/pacman", "-R", "vim"]);
+    }
+
+    #[test]
+    fn falls_back_to_sudo_when_pkexec_returns_127() {
+        let runner = FakeRunner::new(vec![
+            Ok(ProcessStatus {
+                success: false,
+                code: Some(127),
+            }),
+            ok(),
+        ]);
+
+        let report = execute_with_lookup(
+            &root_plan(true),
+            ElevationPolicy::cli(true),
+            &runner,
+            &lookup,
+        )
+        .unwrap();
+
+        assert_eq!(report.elevation, ElevationKind::Sudo);
+        assert!(report.used_sudo_fallback);
+
+        let calls = runner.calls.borrow();
+
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].0, PathBuf::from("/bin/sudo"));
+        assert_eq!(calls[1].1, ["/bin/pacman", "-R", "vim"]);
+    }
+
+    #[test]
+    fn does_not_fallback_when_authentication_cancelled() {
+        let runner = FakeRunner::new(vec![Ok(ProcessStatus {
+            success: false,
+            code: Some(126),
+        })]);
+
+        let error = execute_with_lookup(
+            &root_plan(true),
+            ElevationPolicy::cli(true),
+            &runner,
+            &lookup,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, UninstallError::AuthenticationCancelled));
+        assert_eq!(runner.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn gui_policy_never_falls_back_to_sudo() {
+        let runner = FakeRunner::new(vec![Ok(ProcessStatus {
+            success: false,
+            code: Some(127),
+        })]);
+
+        let error = execute_with_lookup(&root_plan(true), ElevationPolicy::gui(), &runner, &lookup)
+            .unwrap_err();
+
+        assert!(matches!(error, UninstallError::PkexecUnavailable));
+        assert_eq!(runner.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn executes_direct_flatpak_without_root() {
+        let runner = FakeRunner::new(vec![ok()]);
+        let report = execute_with_lookup(
+            &root_plan(false),
+            ElevationPolicy::cli(false),
+            &runner,
+            &lookup,
+        )
+        .unwrap();
+
+        assert_eq!(report.elevation, ElevationKind::Direct);
+        assert!(report.status.success);
     }
 }
