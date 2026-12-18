@@ -3,6 +3,10 @@ name = "cli"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "applist"
+path = "src/main.rs"
+
 [dependencies]
 applist-core.workspace = true
 clap.workspace = true
