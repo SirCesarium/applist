@@ -1,8 +1,9 @@
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use applist_core::desktop::{
-    IssueSeverity, applications, current_desktops, diagnose_app, doctor_report, menu_hide_reason,
-    resolve_icon,
+    IssueSeverity, applications, apply_fixes, current_desktops, diagnose_app, doctor_report,
+    menu_hide_reason, resolve_icon,
 };
 use clap::Args;
 use console::style;
@@ -18,6 +19,8 @@ Examples:
   applist doctor --all
   applist doctor --json
   applist doctor --strict
+  applist doctor --fix --dry-run
+  applist doctor --fix --yes
 
 Exit status is 1 when errors are found; --strict also fails on warnings.")]
 pub struct Doctor {
@@ -36,6 +39,30 @@ pub struct Doctor {
     /// Only inspect entries from this source (e.g. pacman, flatpak, local)
     #[arg(long)]
     source: Option<String>,
+
+    /// Apply safe automatic fixes (currently orphan overrides)
+    #[arg(long, conflicts_with = "json")]
+    fix: bool,
+
+    /// Show what --fix would remove without touching files
+    #[arg(long, requires = "fix")]
+    dry_run: bool,
+
+    /// Skip confirmation prompt for --fix
+    #[arg(short, long, requires = "fix")]
+    yes: bool,
+}
+
+fn confirm(prompt: &str) -> bool {
+    print!("{prompt} [y/N] ");
+    let _ = io::stdout().flush();
+
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 #[derive(Args)]
@@ -49,12 +76,16 @@ pub struct Why {
 }
 
 fn style_issue(issue: &applist_core::desktop::Issue) -> String {
-    let message = format!(
+    let mut message = format!(
         "{} {}: {}",
         issue.severity.as_str(),
         issue.code,
         issue.message
     );
+
+    if let Some(fix) = issue.fix {
+        message.push_str(&format!(" (auto-fixable: {})", fix.label()));
+    }
 
     match issue.severity {
         IssueSeverity::Info => style(message).dim().to_string(),
@@ -134,11 +165,13 @@ impl Doctor {
                 }
             }
 
-            for path in &report.orphan_overrides {
+            for orphan in &report.orphan_overrides {
                 println!(
-                    "\n{} {}",
+                    "\n{} {} {} ({})",
                     style("orphan override:").yellow().bold(),
-                    path.display()
+                    style(&orphan.id).cyan().bold(),
+                    style(orphan.path.display()).dim(),
+                    style(format!("auto-fixable: {}", orphan.fix.label())).green()
                 );
             }
         }
@@ -160,7 +193,62 @@ impl Doctor {
             return ExitCode::SUCCESS;
         }
 
-        if has_errors || (self.strict && (has_warnings || !report.orphan_overrides.is_empty())) {
+        let mut remaining_orphans = report.orphan_overrides.len();
+        let mut fix_failed = false;
+
+        if self.fix && !report.orphan_overrides.is_empty() {
+            println!();
+
+            if self.dry_run {
+                for orphan in &report.orphan_overrides {
+                    println!(
+                        "{} would {}: {}",
+                        style("fix:").cyan().bold(),
+                        orphan.fix.label(),
+                        style(orphan.path.display()).dim()
+                    );
+                }
+            } else {
+                let count = report.orphan_overrides.len();
+                let prompt = format!(
+                    "{} apply {} safe fix{}?",
+                    style("fix:").cyan().bold(),
+                    count,
+                    if count == 1 { "" } else { "es" }
+                );
+
+                if self.yes || confirm(&prompt) {
+                    let outcomes = apply_fixes(&report);
+                    let mut failed = 0;
+
+                    for outcome in &outcomes {
+                        match &outcome.result {
+                            Ok(()) => println!(
+                                "{} removed {}",
+                                style("fixed:").green().bold(),
+                                style(outcome.path.display()).dim()
+                            ),
+                            Err(error) => {
+                                failed += 1;
+                                eprintln!(
+                                    "{} {}: {error}",
+                                    style("error:").red().bold(),
+                                    outcome.path.display()
+                                );
+                            }
+                        }
+                    }
+
+                    remaining_orphans = failed;
+                    fix_failed = failed > 0;
+                } else {
+                    eprintln!("{}", style("cancelled").dim());
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+
+        if has_errors || fix_failed || (self.strict && (has_warnings || remaining_orphans > 0)) {
             ExitCode::FAILURE
         } else {
             ExitCode::SUCCESS

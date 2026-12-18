@@ -1,14 +1,15 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::discovery::search_dirs;
 use super::entry::DesktopEntry;
 use super::icon::resolve_raster_icon;
 use super::launch::{LaunchError, plan_launch};
 use super::menu::{MenuHide, menu_hide_reason};
-use super::overrides::{OverrideKind, list_overrides};
-use super::visibility::{APPLIST_KEY, entry_key};
+use super::overrides::{OverrideError, OverrideKind, list_overrides_in, remove_override};
+use super::visibility::{APPLIST_KEY, entry_key, local_apps_dir};
 
 /// Importance of a diagnostic finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -29,12 +30,43 @@ impl IssueSeverity {
     }
 }
 
+/// Safe automatic repair that can be applied to a finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FixKind {
+    RemoveOrphanOverride,
+}
+
+impl FixKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            FixKind::RemoveOrphanOverride => "remove orphan override",
+        }
+    }
+}
+
 /// A single diagnostic finding for a desktop entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Issue {
     pub severity: IssueSeverity,
     pub code: &'static str,
     pub message: String,
+    pub fix: Option<FixKind>,
+}
+
+/// A generated override whose original desktop entry no longer exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrphanOverride {
+    pub id: String,
+    pub path: PathBuf,
+    pub fix: FixKind,
+}
+
+/// Outcome of applying one automatic fix.
+#[derive(Debug)]
+pub struct FixOutcome {
+    pub path: PathBuf,
+    pub result: Result<(), OverrideError>,
 }
 
 /// Diagnostic result for one application.
@@ -49,7 +81,7 @@ pub struct AppDiagnosis {
 pub struct DoctorReport {
     pub desktops: Vec<String>,
     pub diagnoses: Vec<AppDiagnosis>,
-    pub orphan_overrides: Vec<PathBuf>,
+    pub orphan_overrides: Vec<OrphanOverride>,
 }
 
 fn issue(severity: IssueSeverity, code: &'static str, message: impl Into<String>) -> Issue {
@@ -57,6 +89,7 @@ fn issue(severity: IssueSeverity, code: &'static str, message: impl Into<String>
         severity,
         code,
         message: message.into(),
+        fix: None,
     }
 }
 
@@ -171,17 +204,59 @@ pub fn doctor_report(apps: &[DesktopEntry], desktops: &[String]) -> DoctorReport
         .map(|entry| diagnose_app(entry, desktops))
         .filter(|diagnosis| !diagnosis.issues.is_empty())
         .collect();
-    let orphan_overrides = list_overrides()
-        .into_iter()
-        .filter(|over| over.kind == OverrideKind::Generated && over.shadows.is_none())
-        .map(|over| over.path)
-        .collect();
+    let orphan_overrides = local_apps_dir()
+        .map(|apps_dir| find_orphan_overrides_in(&apps_dir, &search_dirs()))
+        .unwrap_or_default();
 
     DoctorReport {
         desktops: desktops.to_vec(),
         diagnoses,
         orphan_overrides,
     }
+}
+
+fn find_orphan_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<OrphanOverride> {
+    list_overrides_in(apps_dir, dirs)
+        .into_iter()
+        .filter(|over| over.kind == OverrideKind::Generated && over.shadows.is_none())
+        .map(|over| OrphanOverride {
+            id: over.id,
+            path: over.path,
+            fix: FixKind::RemoveOrphanOverride,
+        })
+        .collect()
+}
+
+fn apply_fixes_in(report: &DoctorReport, apps_dir: &Path, dirs: &[PathBuf]) -> Vec<FixOutcome> {
+    let overrides = list_overrides_in(apps_dir, dirs);
+    let mut outcomes = Vec::new();
+
+    for orphan in &report.orphan_overrides {
+        let Some(over) = overrides
+            .iter()
+            .find(|over| over.path == orphan.path && over.kind == OverrideKind::Generated)
+        else {
+            continue;
+        };
+
+        let result = remove_override(over).map(|_| ());
+
+        outcomes.push(FixOutcome {
+            path: orphan.path.clone(),
+            result,
+        });
+    }
+
+    outcomes
+}
+
+/// Applies every safe automatic fix listed in a report.
+pub fn apply_fixes(report: &DoctorReport) -> Vec<FixOutcome> {
+    let Ok(apps_dir) = local_apps_dir() else {
+        return Vec::new();
+    };
+
+    apply_fixes_in(report, &apps_dir, &search_dirs())
 }
 
 #[cfg(test)]
@@ -327,6 +402,57 @@ mod tests {
 
         assert_eq!(codes(&diagnosis.issues), ["no-display", "applist-managed"]);
         assert!(diagnosis.issues[1].message.contains("X-APPLIST=hidden"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removes_only_orphan_overrides() {
+        use super::{FixKind, apply_fixes_in, find_orphan_overrides_in};
+        use crate::desktop::DoctorReport;
+
+        let dir = temp_dir();
+        let apps_dir = dir.join("local");
+        let system_dir = dir.join("system");
+        fs::create_dir_all(&apps_dir).unwrap();
+        fs::create_dir_all(&system_dir).unwrap();
+
+        fs::write(
+            system_dir.join("kept.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Kept\nExec=true\n",
+        )
+        .unwrap();
+        let kept_override = apps_dir.join("kept.desktop");
+        fs::write(
+            &kept_override,
+            "[Desktop Entry]\nType=Application\nName=Kept\nExec=true\nNoDisplay=true\nX-APPLIST=hidden\nX-APPLIST-OVERRIDE=1\n",
+        )
+        .unwrap();
+        let orphan_path = apps_dir.join("orphan.desktop");
+        fs::write(
+            &orphan_path,
+            "[Desktop Entry]\nType=Application\nName=Orphan\nExec=true\nNoDisplay=true\nX-APPLIST=hidden\nX-APPLIST-OVERRIDE=1\n",
+        )
+        .unwrap();
+
+        let orphans = find_orphan_overrides_in(&apps_dir, &[system_dir]);
+
+        assert_eq!(orphans.len(), 1);
+        assert_eq!(orphans[0].id, "orphan");
+        assert_eq!(orphans[0].path, orphan_path);
+        assert_eq!(orphans[0].fix, FixKind::RemoveOrphanOverride);
+
+        let report = DoctorReport {
+            desktops: Vec::new(),
+            diagnoses: Vec::new(),
+            orphan_overrides: orphans,
+        };
+        let outcomes = apply_fixes_in(&report, &apps_dir, &[dir.join("system")]);
+
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].result.is_ok());
+        assert!(!orphan_path.exists());
+        assert!(kept_override.exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

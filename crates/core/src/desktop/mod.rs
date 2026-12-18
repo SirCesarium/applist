@@ -14,7 +14,10 @@ pub mod uninstall;
 pub mod visibility;
 pub mod watch;
 
-pub use diagnose::{AppDiagnosis, DoctorReport, Issue, IssueSeverity, diagnose_app, doctor_report};
+pub use diagnose::{
+    AppDiagnosis, DoctorReport, FixKind, FixOutcome, Issue, IssueSeverity, OrphanOverride,
+    apply_fixes, diagnose_app, doctor_report,
+};
 pub use discovery::{applications, applications_in_dir};
 pub use entry::DesktopEntry;
 pub use icon::{
