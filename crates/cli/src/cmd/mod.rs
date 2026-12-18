@@ -50,28 +50,78 @@ impl Commands {
     }
 }
 
-pub fn find_app(query: &str) -> Result<DesktopEntry, String> {
-    let registry = AppRegistry::load();
+/// Typed lookup failure formatted for terminal output at the boundary.
+#[derive(Debug)]
+pub enum FindError {
+    EmptyQuery,
+    NotFound {
+        query: String,
+        suggestions: Vec<DesktopEntry>,
+        declined: bool,
+    },
+}
 
-    match registry.find(query) {
-        Ok(app) => Ok(app.clone()),
-        Err(LookupError::EmptyQuery) => Err("empty query".to_string()),
-        Err(LookupError::NotFound { query, suggestions }) => {
-            Err(not_found_message(&query, &suggestions))
+impl From<LookupError> for FindError {
+    fn from(error: LookupError) -> Self {
+        match error {
+            LookupError::EmptyQuery => Self::EmptyQuery,
+            LookupError::NotFound { query, suggestions } => Self::NotFound {
+                query,
+                suggestions,
+                declined: false,
+            },
         }
     }
 }
 
+impl std::fmt::Display for FindError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyQuery => formatter.write_str("empty query"),
+            Self::NotFound {
+                query,
+                suggestions,
+                declined,
+            } => {
+                let message = not_found_message_with_note(
+                    query,
+                    suggestions,
+                    declined.then_some("suggestion declined"),
+                );
+
+                if *declined {
+                    write!(formatter, "\n{message}")
+                } else {
+                    formatter.write_str(&message)
+                }
+            }
+        }
+    }
+}
+
+impl std::error::Error for FindError {}
+
+pub fn find_app(query: &str) -> Result<DesktopEntry, FindError> {
+    let registry = AppRegistry::load();
+
+    registry
+        .find(query)
+        .map(Clone::clone)
+        .map_err(FindError::from)
+}
+
 /// Resolves an exact ID; with `ask`, offers the top fuzzy suggestion with a [Y/n] prompt.
-pub fn find_app_or_confirm(query: &str, ask: bool, action: &str) -> Result<DesktopEntry, String> {
+pub fn find_app_or_confirm(
+    query: &str,
+    ask: bool,
+    action: &str,
+) -> Result<DesktopEntry, FindError> {
     let registry = AppRegistry::load();
 
     match registry.find(query) {
         Ok(app) => Ok(app.clone()),
-        Err(LookupError::EmptyQuery) => Err("empty query".to_string()),
+        Err(LookupError::EmptyQuery) => Err(FindError::EmptyQuery),
         Err(LookupError::NotFound { query, suggestions }) => {
-            let mut declined = false;
-
             if ask {
                 if let Some(candidate) = suggestions.first() {
                     let name = candidate.name.as_deref().unwrap_or("Unnamed");
@@ -102,27 +152,21 @@ pub fn find_app_or_confirm(query: &str, ask: bool, action: &str) -> Result<Deskt
                         return Ok(candidate.clone());
                     }
 
-                    declined = true;
+                    return Err(FindError::NotFound {
+                        query,
+                        suggestions,
+                        declined: true,
+                    });
                 }
             }
 
-            let message = not_found_message_with_note(
-                &query,
-                &suggestions,
-                declined.then_some("suggestion declined"),
-            );
-
-            if declined {
-                Err(format!("\n{message}"))
-            } else {
-                Err(message)
-            }
+            Err(FindError::NotFound {
+                query,
+                suggestions,
+                declined: false,
+            })
         }
     }
-}
-
-fn not_found_message(needle: &str, matches: &[DesktopEntry]) -> String {
-    not_found_message_with_note(needle, matches, None)
 }
 
 fn not_found_message_with_note(
