@@ -1,6 +1,8 @@
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use freedesktop_desktop_entry::{
     DecodeError, DesktopEntry as FreedesktopEntry, ExecError, get_languages_from_env,
@@ -34,6 +36,14 @@ pub enum LaunchError {
     MissingProgram(String),
     #[error("{id} has no desktop action '{action}'")]
     UnknownAction { id: String, action: String },
+    #[error("{0} requires a terminal but no terminal emulator was found")]
+    NoTerminal(String),
+    #[error("failed to spawn {}: {source}", program.display())]
+    Spawn {
+        program: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 /// Optional launch parameters: a desktop action and URI/file arguments.
@@ -59,6 +69,71 @@ pub struct LaunchPlan {
     pub terminal: bool,
     pub working_dir: Option<PathBuf>,
     pub action: Option<String>,
+}
+
+const TERMINALS: [&str; 8] = [
+    "x-terminal-emulator",
+    "kitty",
+    "alacritty",
+    "foot",
+    "wezterm",
+    "gnome-terminal",
+    "konsole",
+    "xterm",
+];
+
+/// Fully resolved command ready to spawn, including terminal emulator wrapping.
+#[derive(Debug, Clone)]
+pub struct LaunchCommand {
+    pub id: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub working_dir: Option<PathBuf>,
+    pub terminal_wrapped: bool,
+}
+
+fn shell_word(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "_-./:=+@%".contains(ch))
+    {
+        return value.to_string();
+    }
+
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+impl LaunchCommand {
+    /// Shell-quoted representation for display and dry-run output.
+    pub fn command_line(&self) -> String {
+        let mut parts = vec![shell_word(&self.program.to_string_lossy())];
+        parts.extend(self.args.iter().map(|arg| shell_word(arg)));
+
+        parts.join(" ")
+    }
+}
+
+/// Spawns a resolved command. Implementations must not block waiting for exit.
+pub trait LaunchRunner {
+    fn spawn(&self, program: &Path, args: &[String], working_dir: Option<&Path>) -> io::Result<()>;
+}
+
+/// Runner that spawns processes on the current system.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemLaunchRunner;
+
+impl LaunchRunner for SystemLaunchRunner {
+    fn spawn(&self, program: &Path, args: &[String], working_dir: Option<&Path>) -> io::Result<()> {
+        let mut command = Command::new(program);
+        command.args(args);
+
+        if let Some(dir) = working_dir {
+            command.current_dir(dir);
+        }
+
+        command.spawn().map(|_| ())
+    }
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -90,14 +165,17 @@ fn find_in_path(program: &str) -> Option<PathBuf> {
         .find(|candidate| is_executable_file(candidate))
 }
 
-pub(crate) fn executable_exists(program: &str) -> bool {
-    let path = Path::new(program);
-
-    if path.components().count() > 1 || path.is_absolute() {
-        is_executable_file(path)
-    } else {
-        find_in_path(program).is_some()
+fn find_program(program: &str) -> Option<PathBuf> {
+    if program.contains('/') {
+        let path = Path::new(program);
+        return is_executable_file(path).then(|| path.to_path_buf());
     }
+
+    find_in_path(program)
+}
+
+pub(crate) fn executable_exists(program: &str) -> bool {
+    find_program(program).is_some()
 }
 
 /// Expands the `%i` field code to `--icon <icon>` as required by the desktop spec.
@@ -274,13 +352,105 @@ pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, LaunchError> {
     plan_launch_with(entry, &LaunchRequest::default())
 }
 
+fn terminal_command<F>(
+    terminal_env: Option<&str>,
+    lookup: &F,
+    program: &str,
+    args: &[String],
+) -> Option<(PathBuf, Vec<String>)>
+where
+    F: Fn(&str) -> Option<PathBuf> + ?Sized,
+{
+    let terminal = terminal_env
+        .and_then(lookup)
+        .or_else(|| TERMINALS.iter().find_map(|candidate| lookup(candidate)))?;
+
+    let name = terminal.file_name()?.to_string_lossy().to_string();
+    let mut command_args: Vec<String> = match name.as_str() {
+        "gnome-terminal" | "konsole" => vec!["--".to_string()],
+        "wezterm" => vec!["start".to_string(), "--".to_string()],
+        _ => vec!["-e".to_string()],
+    };
+
+    command_args.push(program.to_string());
+    command_args.extend(args.iter().cloned());
+
+    Some((terminal, command_args))
+}
+
+/// Resolves the concrete command for a plan using a custom program lookup and
+/// terminal override (useful for tests and frontends with their own PATH).
+pub fn resolve_launch_with<F>(
+    plan: &LaunchPlan,
+    terminal_env: Option<&str>,
+    lookup: &F,
+) -> Result<LaunchCommand, LaunchError>
+where
+    F: Fn(&str) -> Option<PathBuf> + ?Sized,
+{
+    let (program, args, terminal_wrapped) = if plan.terminal {
+        let (terminal, args) = terminal_command(terminal_env, lookup, &plan.program, &plan.args)
+            .ok_or_else(|| LaunchError::NoTerminal(plan.id.clone()))?;
+
+        (terminal, args, true)
+    } else {
+        let program = lookup(&plan.program).unwrap_or_else(|| PathBuf::from(&plan.program));
+
+        (program, plan.args.clone(), false)
+    };
+
+    Ok(LaunchCommand {
+        id: plan.id.clone(),
+        program,
+        args,
+        working_dir: plan.working_dir.clone(),
+        terminal_wrapped,
+    })
+}
+
+/// Resolves the concrete command for a plan using the current environment.
+pub fn resolve_launch(plan: &LaunchPlan) -> Result<LaunchCommand, LaunchError> {
+    let terminal_env = env::var("TERMINAL").ok().filter(|value| !value.is_empty());
+
+    resolve_launch_with(plan, terminal_env.as_deref(), &find_program)
+}
+
+/// Spawns a resolved command using a custom runner.
+pub fn execute_launch_with<R>(command: &LaunchCommand, runner: &R) -> Result<(), LaunchError>
+where
+    R: LaunchRunner + ?Sized,
+{
+    runner
+        .spawn(
+            &command.program,
+            &command.args,
+            command.working_dir.as_deref(),
+        )
+        .map_err(|source| LaunchError::Spawn {
+            program: command.program.clone(),
+            source,
+        })
+}
+
+/// Spawns a resolved command on the current system.
+pub fn execute_launch(command: &LaunchCommand) -> Result<(), LaunchError> {
+    execute_launch_with(command, &SystemLaunchRunner)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{LaunchRequest, launch_actions, plan_launch, plan_launch_with};
+    use std::cell::RefCell;
+    use std::io;
+    use std::path::Path;
+
+    use super::{
+        LaunchCommand, LaunchRequest, LaunchRunner, execute_launch_with, launch_actions,
+        plan_launch, plan_launch_with, resolve_launch_with,
+    };
     use crate::desktop::DesktopEntry;
 
     fn temp_dir() -> PathBuf {
@@ -432,5 +602,122 @@ mod tests {
             super::expand_icon_field(r#"app "%i" --flag"#),
             r#"app "%i" --flag"#
         );
+    }
+
+    fn plan(terminal: bool) -> super::LaunchPlan {
+        super::LaunchPlan {
+            id: "demo".to_string(),
+            program: "demo-bin".to_string(),
+            args: vec!["--flag".to_string(), "a b".to_string()],
+            terminal,
+            working_dir: Some(PathBuf::from("/tmp")),
+            action: None,
+        }
+    }
+
+    fn lookup(program: &str) -> Option<PathBuf> {
+        match program {
+            "demo-bin" => Some(PathBuf::from("/usr/bin/demo-bin")),
+            "kitty" => Some(PathBuf::from("/usr/bin/kitty")),
+            "konsole" => Some(PathBuf::from("/usr/bin/konsole")),
+            "gnome-terminal" => Some(PathBuf::from("/usr/bin/gnome-terminal")),
+            "wezterm" => Some(PathBuf::from("/usr/bin/wezterm")),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn resolves_plain_and_terminal_commands() {
+        let plain = resolve_launch_with(&plan(false), None, &lookup).unwrap();
+
+        assert_eq!(plain.program, PathBuf::from("/usr/bin/demo-bin"));
+        assert_eq!(plain.args, ["--flag", "a b"]);
+        assert!(!plain.terminal_wrapped);
+        assert_eq!(plain.command_line(), "/usr/bin/demo-bin --flag 'a b'");
+
+        let terminal_env = resolve_launch_with(&plan(true), Some("kitty"), &lookup).unwrap();
+
+        assert!(terminal_env.terminal_wrapped);
+        assert_eq!(terminal_env.program, PathBuf::from("/usr/bin/kitty"));
+        assert_eq!(terminal_env.args, ["-e", "demo-bin", "--flag", "a b"]);
+
+        let konsole = resolve_launch_with(&plan(true), Some("konsole"), &lookup).unwrap();
+
+        assert_eq!(konsole.args[0], "--");
+        assert_eq!(konsole.args[1], "demo-bin");
+
+        let wezterm = resolve_launch_with(&plan(true), Some("wezterm"), &lookup).unwrap();
+
+        assert_eq!(wezterm.args[..2], ["start", "--"]);
+
+        let fallback = resolve_launch_with(&plan(true), None, &lookup).unwrap();
+
+        assert_eq!(fallback.program, PathBuf::from("/usr/bin/kitty"));
+    }
+
+    #[test]
+    fn errors_when_terminal_is_required_but_missing() {
+        let error = resolve_launch_with(&plan(true), None, &|_: &str| None).unwrap_err();
+
+        assert!(matches!(error, super::LaunchError::NoTerminal(id) if id == "demo"));
+    }
+
+    struct FakeRunner {
+        calls: RefCell<Vec<(PathBuf, Vec<String>, Option<PathBuf>)>>,
+        fail: bool,
+    }
+
+    impl LaunchRunner for FakeRunner {
+        fn spawn(
+            &self,
+            program: &Path,
+            args: &[String],
+            working_dir: Option<&Path>,
+        ) -> io::Result<()> {
+            self.calls.borrow_mut().push((
+                program.to_path_buf(),
+                args.to_vec(),
+                working_dir.map(Path::to_path_buf),
+            ));
+
+            if self.fail {
+                Err(io::Error::other("boom"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn executes_launch_through_runner() {
+        let command = LaunchCommand {
+            id: "demo".to_string(),
+            program: PathBuf::from("/usr/bin/demo-bin"),
+            args: vec!["--flag".to_string()],
+            working_dir: Some(PathBuf::from("/tmp")),
+            terminal_wrapped: false,
+        };
+        let runner = FakeRunner {
+            calls: RefCell::new(Vec::new()),
+            fail: false,
+        };
+
+        execute_launch_with(&command, &runner).unwrap();
+
+        let calls = runner.calls.borrow();
+
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, PathBuf::from("/usr/bin/demo-bin"));
+        assert_eq!(calls[0].1, ["--flag"]);
+        assert_eq!(calls[0].2, Some(PathBuf::from("/tmp")));
+
+        let failing = FakeRunner {
+            calls: RefCell::new(Vec::new()),
+            fail: true,
+        };
+        let error = execute_launch_with(&command, &failing).unwrap_err();
+
+        assert!(matches!(error, super::LaunchError::Spawn { .. }));
+        assert!(error.to_string().contains("boom"));
     }
 }

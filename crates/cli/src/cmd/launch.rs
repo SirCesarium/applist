@@ -1,23 +1,12 @@
-use std::env;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
-use applist_core::desktop::{LaunchRequest, launch_actions, plan_launch_with};
+use applist_core::desktop::{
+    LaunchRequest, execute_launch, launch_actions, plan_launch_with, resolve_launch,
+};
 use clap::Args;
 use console::style;
 
 use crate::cmd::find_app;
-
-const TERMINALS: [&str; 8] = [
-    "x-terminal-emulator",
-    "kitty",
-    "alacritty",
-    "foot",
-    "wezterm",
-    "gnome-terminal",
-    "konsole",
-    "xterm",
-];
 
 #[derive(Args)]
 pub struct Launch {
@@ -39,62 +28,6 @@ pub struct Launch {
     /// List the entry's desktop actions and exit
     #[arg(long)]
     list_actions: bool,
-}
-
-fn find_in_path(program: &str) -> Option<PathBuf> {
-    if program.contains('/') {
-        let path = Path::new(program);
-        return path.is_file().then(|| path.to_path_buf());
-    }
-
-    let path = env::var_os("PATH")?;
-
-    env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|candidate| candidate.is_file())
-}
-
-fn terminal_command(program: &str, args: &[String]) -> Option<(PathBuf, Vec<String>)> {
-    let terminal = env::var("TERMINAL")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .and_then(|value| find_in_path(&value))
-        .or_else(|| {
-            TERMINALS
-                .iter()
-                .find_map(|candidate| find_in_path(candidate))
-        })?;
-
-    let name = terminal.file_name()?.to_string_lossy().to_string();
-    let mut command_args: Vec<String> = match name.as_str() {
-        "gnome-terminal" | "konsole" => vec!["--".to_string()],
-        "wezterm" => vec!["start".to_string(), "--".to_string()],
-        _ => vec!["-e".to_string()],
-    };
-
-    command_args.push(program.to_string());
-    command_args.extend(args.iter().cloned());
-
-    Some((terminal, command_args))
-}
-
-fn shell_word(value: &str) -> String {
-    if !value.is_empty()
-        && value
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || "_-./:=+@%".contains(ch))
-    {
-        return value.to_string();
-    }
-
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-fn format_command(program: &str, args: &[String]) -> String {
-    let mut parts = vec![shell_word(program)];
-    parts.extend(args.iter().map(|arg| shell_word(arg)));
-
-    parts.join(" ")
 }
 
 impl Launch {
@@ -166,46 +99,23 @@ impl Launch {
                 return ExitCode::FAILURE;
             }
         };
-
-        let (program, args) = if plan.terminal {
-            match terminal_command(&plan.program, &plan.args) {
-                Some((terminal, args)) => (terminal, args),
-                None => {
-                    eprintln!(
-                        "{} {} requires a terminal but no terminal emulator was found",
-                        style("error:").red().bold(),
-                        app.id
-                    );
-                    return ExitCode::FAILURE;
-                }
+        let command = match resolve_launch(&plan) {
+            Ok(command) => command,
+            Err(error) => {
+                eprintln!("{} {error}", style("error:").red().bold());
+                return ExitCode::FAILURE;
             }
-        } else {
-            (
-                find_in_path(&plan.program).unwrap_or_else(|| PathBuf::from(&plan.program)),
-                plan.args.clone(),
-            )
         };
 
         if self.dry_run {
-            println!("{}", format_command(&program.to_string_lossy(), &args));
+            println!("{}", command.command_line());
             return ExitCode::SUCCESS;
         }
 
-        let mut command = Command::new(&program);
-        command.args(&args);
-
-        if let Some(dir) = &plan.working_dir {
-            command.current_dir(dir);
-        }
-
-        match command.spawn() {
-            Ok(_) => ExitCode::SUCCESS,
+        match execute_launch(&command) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!(
-                    "{} failed to launch {}: {error}",
-                    style("error:").red().bold(),
-                    app.id
-                );
+                eprintln!("{} {error}", style("error:").red().bold());
                 ExitCode::FAILURE
             }
         }

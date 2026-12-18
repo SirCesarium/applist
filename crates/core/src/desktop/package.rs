@@ -113,9 +113,7 @@ fn rpm_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
         }
 
         for file in &args {
-            let Some(output) =
-                command_stdout("rpm", &["-qf", "--qf", "%{NAME}\n", file])
-            else {
+            let Some(output) = command_stdout("rpm", &["-qf", "--qf", "%{NAME}\n", file]) else {
                 continue;
             };
 
@@ -132,7 +130,8 @@ fn rpm_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
 }
 
 fn flatpak_package(path: &Path) -> Option<String> {
-    path.file_stem().map(|stem| stem.to_string_lossy().to_string())
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().to_string())
 }
 
 fn snap_package(path: &Path) -> Option<String> {
@@ -256,10 +255,7 @@ fn parse_portage_output(output: &str) -> Option<String> {
     for line in output.lines() {
         let trimmed = line.trim();
 
-        if trimmed.is_empty()
-            || trimmed.starts_with('*')
-            || trimmed.starts_with("Searching")
-        {
+        if trimmed.is_empty() || trimmed.starts_with('*') || trimmed.starts_with("Searching") {
             continue;
         }
 
@@ -306,14 +302,19 @@ fn portage_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_portage_output, strip_apk_version, strip_portage_version, strip_xbps_version};
+    use super::{
+        parse_portage_output, strip_apk_version, strip_portage_version, strip_xbps_version,
+    };
 
     #[test]
     fn strips_package_versions() {
         assert_eq!(strip_apk_version("busybox-1.36.1-r29"), "busybox");
         assert_eq!(strip_apk_version("gtk+3.0-3.24.38-r1"), "gtk+3.0");
         assert_eq!(strip_xbps_version("xbps-0.59.2_1"), "xbps");
-        assert_eq!(strip_portage_version("sys-apps/coreutils-9.4"), "sys-apps/coreutils");
+        assert_eq!(
+            strip_portage_version("sys-apps/coreutils-9.4"),
+            "sys-apps/coreutils"
+        );
     }
 
     #[test]
@@ -327,8 +328,11 @@ sys-apps/coreutils-9.4 (/usr/bin/ls)
             Some("sys-apps/coreutils")
         );
         assert_eq!(
-            parse_portage_output("sys-apps/coreutils: /usr/bin/ls
-").as_deref(),
+            parse_portage_output(
+                "sys-apps/coreutils: /usr/bin/ls
+"
+            )
+            .as_deref(),
             Some("sys-apps/coreutils")
         );
     }

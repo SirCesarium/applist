@@ -21,8 +21,9 @@ pub use icon::{
 };
 pub use kind::kind_for;
 pub use launch::{
-    LaunchAction, LaunchError, LaunchPlan, LaunchRequest, launch_actions, plan_launch,
-    plan_launch_with,
+    LaunchAction, LaunchCommand, LaunchError, LaunchPlan, LaunchRequest, LaunchRunner,
+    SystemLaunchRunner, execute_launch, execute_launch_with, launch_actions, plan_launch,
+    plan_launch_with, resolve_launch, resolve_launch_with,
 };
 pub use menu::{MenuHide, current_desktops, menu_hide_reason, shown_in_desktop};
 pub use overrides::{

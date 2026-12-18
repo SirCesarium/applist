@@ -43,7 +43,10 @@ impl Icon {
         };
 
         let Some(icon_value) = app.icon.as_deref() else {
-            eprintln!("{} has no Icon entry", app.name.as_deref().unwrap_or("application"));
+            eprintln!(
+                "{} has no Icon entry",
+                app.name.as_deref().unwrap_or("application")
+            );
             return ExitCode::FAILURE;
         };
 
