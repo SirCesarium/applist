@@ -1,7 +1,8 @@
 use std::process::ExitCode;
 
-use applist_core::desktop::{current_desktops, menu_hide_reason, resolve_icon};
+use applist_core::desktop::{AppMetadata, current_desktops, describe_app, menu_hide_reason, resolve_icon};
 use clap::Args;
+use serde::Serialize;
 use serde_json::to_string_pretty;
 
 use crate::cmd::find_app;
@@ -26,8 +27,21 @@ impl Info {
             }
         };
 
+        let metadata = describe_app(&app);
+
         if self.json {
-            let output = to_string_pretty(&app).expect("serialize application");
+            #[derive(Serialize)]
+            struct InfoJson<'a> {
+                #[serde(flatten)]
+                entry: &'a applist_core::desktop::DesktopEntry,
+                metadata: AppMetadata,
+            }
+
+            let payload = InfoJson {
+                entry: &app,
+                metadata,
+            };
+            let output = to_string_pretty(&payload).expect("serialize application");
             println!("{output}");
             return ExitCode::SUCCESS;
         }
@@ -35,11 +49,40 @@ impl Info {
         let icon_path = app.icon.as_deref().and_then(resolve_icon);
 
         println!("Name:       {}", app.name.as_deref().unwrap_or("Unnamed"));
+        println!("Generic:    {}", app.generic_name.as_deref().unwrap_or("-"));
+        println!("Comment:    {}", app.comment.as_deref().unwrap_or("-"));
         println!("ID:         {}", app.id);
         println!("Path:       {}", app.path.display());
         println!("Source:     {}", app.source);
         println!("Package:    {}", app.package_name.as_deref().unwrap_or("-"));
         println!("Kind:       {}", app.kind);
+        println!("Version:    {}", metadata.version.as_deref().unwrap_or("-"));
+        println!(
+            "Size:       {}",
+            metadata.size_label().as_deref().unwrap_or("-")
+        );
+        println!("License:    {}", metadata.license.as_deref().unwrap_or("-"));
+        println!("Homepage:   {}", metadata.homepage.as_deref().unwrap_or("-"));
+        println!(
+            "Installed:  {}",
+            metadata.install_date.as_deref().unwrap_or("-")
+        );
+        println!(
+            "Categories: {}",
+            if app.categories.is_empty() {
+                "-".to_string()
+            } else {
+                app.categories.join(";")
+            }
+        );
+        println!(
+            "Keywords:   {}",
+            if app.keywords.is_empty() {
+                "-".to_string()
+            } else {
+                app.keywords.join(";")
+            }
+        );
         println!("Exec:       {}", app.exec.as_deref().unwrap_or("-"));
         println!("TryExec:    {}", app.try_exec.as_deref().unwrap_or("-"));
         println!("Icon:       {}", app.icon.as_deref().unwrap_or("-"));

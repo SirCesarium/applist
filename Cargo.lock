@@ -391,6 +391,7 @@ dependencies = [
  "console",
  "crossterm",
  "image",
+ "serde",
  "serde_json",
  "viuer",
 ]
