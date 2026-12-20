@@ -26,11 +26,25 @@ pub fn parse_desktop_entry_content(path: &Path, content: &str) -> Option<Desktop
 
     let locales = get_languages_from_env();
     let name = entry.name(&locales).map(|name| name.into_owned());
+    let generic_name = entry.generic_name(&locales).map(|value| value.into_owned());
+    let comment = entry.comment(&locales).map(|value| value.into_owned());
+    let categories = split_list(entry.categories());
+    let keywords = entry
+        .keywords(&locales)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect();
 
     Some(DesktopEntry {
         path: path.to_path_buf(),
         id: entry.id().to_string(),
         name,
+        generic_name,
+        comment,
+        categories,
+        keywords,
         is_hidden: entry.hidden(),
         no_display: entry.no_display(),
         only_show_in: split_list(entry.only_show_in()),

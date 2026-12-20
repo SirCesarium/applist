@@ -7,6 +7,7 @@ pub mod icon;
 pub mod kind;
 pub mod launch;
 pub mod menu;
+pub mod metadata;
 pub mod overrides;
 pub mod package;
 pub mod parser;
@@ -22,19 +23,20 @@ pub use diagnose::{
     apply_fixes, diagnose_app, doctor_report,
 };
 pub use discovery::{applications, applications_in_dir};
-pub use entry::DesktopEntry;
+pub use entry::{APP_ID, DesktopEntry};
 pub use filter::{AppFilter, Facet, FacetKind, FacetOption, FilterResult, MenuStatus, filter_apps};
 pub use icon::{
     IconCache, IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon,
     resolve_raster_icon,
 };
-pub use kind::kind_for;
+pub use kind::{kind_description, kind_for, kind_label};
 pub use launch::{
     LaunchAction, LaunchCommand, LaunchError, LaunchPlan, LaunchRequest, LaunchRunner,
     SystemLaunchRunner, execute_launch, execute_launch_with, launch_actions, plan_launch,
     plan_launch_with, resolve_launch, resolve_launch_with,
 };
 pub use menu::{MenuHide, current_desktops, menu_hide_reason, shown_in_desktop};
+pub use metadata::{AppMetadata, describe_app, format_size};
 pub use overrides::{
     AppOverride, OverrideError, OverrideKind, OverrideRemoval, list_overrides, list_overrides_in,
     remove_override, remove_overrides_for,

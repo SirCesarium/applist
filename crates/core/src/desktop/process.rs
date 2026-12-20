@@ -11,6 +11,16 @@ pub(crate) fn command_output(program: &str, args: &[&str]) -> io::Result<std::pr
     Command::new(program).args(args).env("LC_ALL", "C").output()
 }
 
+pub(crate) fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = command_output(program, args).ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    String::from_utf8(output.stdout).ok()
+}
+
 pub(crate) fn command_stdout_any(program: &str, args: &[&str]) -> Option<String> {
     let output = command_output(program, args).ok()?;
 
