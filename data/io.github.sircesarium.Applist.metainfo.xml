@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.sircesarium.Applist</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Application Manager</name>
+  <summary>Manage the applications installed on your system</summary>
+  <description>
+    <p>Application Manager lists the desktop applications installed on your system and lets you inspect, filter, launch, hide, and remove them.</p>
+    <ul>
+      <li>Browse installed applications in a grid with their icons and metadata</li>
+      <li>Filter by status, type, source, and health</li>
+      <li>Inspect and manage desktop entry overrides</li>
+      <li>Diagnose broken or inconsistent desktop entries</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.sircesarium.Applist.desktop</launchable>
+  <url type="homepage">https://github.com/SirCesarium/applist</url>
+  <developer id="io.github.sircesarium">
+    <name>SirCesarium</name>
+  </developer>
+  <categories>
+    <category>System</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>applist-gtk</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-19"/>
+  </releases>
+</component>

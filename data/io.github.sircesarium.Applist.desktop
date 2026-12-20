@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Application Manager
+Comment=Manage the applications installed on your system
+Exec=applist-gtk
+Icon=io.github.sircesarium.Applist
+Terminal=false
+Categories=System;
+Keywords=applications;apps;packages;desktop;manager;
+StartupNotify=true
+StartupWMClass=io.github.sircesarium.Applist
