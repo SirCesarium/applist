@@ -1,5 +1,4 @@
 use std::env;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,6 +9,7 @@ use freedesktop_desktop_entry::{
 use thiserror::Error;
 
 use super::entry::DesktopEntry;
+use super::process::{command_line, executable_exists, find_program};
 
 /// Errors produced while resolving an application's launch command.
 #[derive(Debug, Error)]
@@ -92,25 +92,10 @@ pub struct LaunchCommand {
     pub terminal_wrapped: bool,
 }
 
-fn shell_word(value: &str) -> String {
-    if !value.is_empty()
-        && value
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || "_-./:=+@%".contains(ch))
-    {
-        return value.to_string();
-    }
-
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
 impl LaunchCommand {
     /// Shell-quoted representation for display and dry-run output.
     pub fn command_line(&self) -> String {
-        let mut parts = vec![shell_word(&self.program.to_string_lossy())];
-        parts.extend(self.args.iter().map(|arg| shell_word(arg)));
-
-        parts.join(" ")
+        command_line(&self.program, &self.args)
     }
 }
 
@@ -134,48 +119,6 @@ impl LaunchRunner for SystemLaunchRunner {
 
         command.spawn().map(|_| ())
     }
-}
-
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else {
-        return false;
-    };
-
-    if !metadata.is_file() {
-        return false;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-fn find_in_path(program: &str) -> Option<PathBuf> {
-    let path = env::var_os("PATH")?;
-
-    env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|candidate| is_executable_file(candidate))
-}
-
-fn find_program(program: &str) -> Option<PathBuf> {
-    if program.contains('/') {
-        let path = Path::new(program);
-        return is_executable_file(path).then(|| path.to_path_buf());
-    }
-
-    find_in_path(program)
-}
-
-pub(crate) fn executable_exists(program: &str) -> bool {
-    find_program(program).is_some()
 }
 
 /// Expands the `%i` field code to `--icon <icon>` as required by the desktop spec.

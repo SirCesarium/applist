@@ -326,6 +326,19 @@ pub fn source_for_path(path: &Path) -> Source {
     Source::Unknown
 }
 
+/// Returns the Flatpak installation scope flag for a desktop entry path.
+pub(crate) fn flatpak_scope(path: &Path) -> &'static str {
+    let user_data = data_home().is_some_and(|root| path.starts_with(root.join("flatpak")));
+    let user_home =
+        home_dir().is_some_and(|root| path.starts_with(root.join(".local/share/flatpak")));
+
+    if user_data || user_home {
+        "--user"
+    } else {
+        "--system"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PackageManager, Source};

@@ -1,5 +1,6 @@
 pub mod diagnose;
 pub mod discovery;
+mod edit;
 pub mod entry;
 pub mod filter;
 pub mod icon;
@@ -9,6 +10,7 @@ pub mod menu;
 pub mod overrides;
 pub mod package;
 pub mod parser;
+mod process;
 pub mod registry;
 pub mod source;
 pub mod uninstall;

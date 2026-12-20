@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use super::discovery::{files_with_ids, search_dirs};
-use super::visibility::{
-    APPLIST_KEY, OVERRIDE_KEY, PREV_NODISPLAY_KEY, VisibilityError, entry_key, local_apps_dir,
-    read_file, remove_entry_key, restore_no_display, write_file,
+use super::edit::{
+    APPLIST_KEY, OVERRIDE_KEY, PREV_NODISPLAY_KEY, VisibilityError, entry_key, read_file,
+    remove_entry_key, restore_no_display, write_file,
 };
+use super::visibility::local_apps_dir;
 
 /// Errors produced while removing an applist-managed override.
 #[derive(Debug, Error)]
@@ -209,7 +210,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{OverrideKind, OverrideRemoval, list_overrides_in, remove_override, same_dir};
-    use crate::desktop::visibility::entry_key;
+    use crate::desktop::edit::entry_key;
 
     fn temp_dir() -> PathBuf {
         let nanos = SystemTime::now()

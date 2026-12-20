@@ -9,7 +9,8 @@ use super::icon::resolve_raster_icon;
 use super::launch::{LaunchError, plan_launch};
 use super::menu::{MenuHide, menu_hide_reason};
 use super::overrides::{OverrideError, OverrideKind, list_overrides_in, remove_override};
-use super::visibility::{APPLIST_KEY, entry_key, local_apps_dir};
+use super::edit::{APPLIST_KEY, entry_key};
+use super::visibility::local_apps_dir;
 
 /// Importance of a diagnostic finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -1,7 +1,7 @@
 use std::env;
 
 use super::entry::DesktopEntry;
-use super::launch::executable_exists;
+use super::process::executable_exists;
 
 /// Reason an entry is excluded from the application menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

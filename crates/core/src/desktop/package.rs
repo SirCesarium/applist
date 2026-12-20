@@ -1,18 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use super::process::command_stdout_any as command_stdout;
 use super::source::{PackageManager, Source};
-
-fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program)
-        .args(args)
-        .env("LC_ALL", "C")
-        .output()
-        .ok()?;
-
-    String::from_utf8(output.stdout).ok()
-}
 
 const CHUNK_SIZE: usize = 200;
 
