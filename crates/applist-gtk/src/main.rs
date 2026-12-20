@@ -11,6 +11,7 @@ use app::activate;
 
 mod app;
 mod features;
+mod trace;
 mod widgets;
 
 pub(crate) use applist_core::desktop::APP_ID;
@@ -18,6 +19,7 @@ pub(crate) use applist_core::desktop::APP_ID;
 const ICON_RESOURCE_PATH: &str = "/io/github/sircesarium/Applist/icons";
 
 fn main() {
+    trace::start();
     gio::resources_register_include!("applist.gresource").expect("register app resources");
 
     let app = Application::builder().application_id(APP_ID).build();
@@ -25,9 +27,11 @@ fn main() {
     app.connect_startup(|_| {
         load_icon_theme();
         load_css();
+        trace::mark("startup complete");
     });
     app.connect_activate(activate);
     app.run();
+    trace::mark("main loop exited");
 }
 
 fn load_icon_theme() {
