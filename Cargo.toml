@@ -35,3 +35,8 @@ applist-core = { path = "crates/core" }
 async-channel = "2"
 gtk = { package = "gtk4", version = "0.11" }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
