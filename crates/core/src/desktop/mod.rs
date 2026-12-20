@@ -22,7 +22,9 @@ pub use diagnose::{
     AppDiagnosis, DoctorReport, FixKind, FixOutcome, Health, Issue, IssueSeverity, OrphanOverride,
     apply_fixes, diagnose_app, doctor_report, doctor_report_with_health,
 };
-pub use discovery::{applications, applications_in_dir};
+pub use discovery::{
+    applications, applications_in_dir, applications_without_packages, package_names_for,
+};
 pub use entry::{APP_ID, DesktopEntry};
 pub use filter::{
     AppFilter, Facet, FacetKind, FacetOption, FilterIndex, FilterResult, MenuStatus, filter_apps,

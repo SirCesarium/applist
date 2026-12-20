@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::source::Source;
 
 /// Application ID and desktop entry ID used by Application Manager itself.
 pub const APP_ID: &str = "io.github.sircesarium.Applist";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopEntry {
     pub path: PathBuf,
     pub id: String,

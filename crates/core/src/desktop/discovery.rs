@@ -4,10 +4,12 @@ use std::ffi::OsString;
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use freedesktop_desktop_entry::Iter;
+use serde::{Deserialize, Serialize};
 use xdg::BaseDirectories;
 
 use super::entry::DesktopEntry;
@@ -16,10 +18,17 @@ use super::package::resolve_packages;
 use super::parser::parse_desktop_entry_content;
 use super::source::Source;
 
+const DISCOVERY_CACHE_VERSION: u32 = 1;
+
 pub(super) fn home_dir() -> Option<PathBuf> {
-    env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+    HOME.get_or_init(|| {
+        env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    })
+    .clone()
 }
 
 fn non_empty_env(key: &str) -> Option<OsString> {
@@ -27,46 +36,59 @@ fn non_empty_env(key: &str) -> Option<OsString> {
 }
 
 pub(super) fn data_home() -> Option<PathBuf> {
-    BaseDirectories::new().get_data_home()
+    static DATA_HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+    DATA_HOME
+        .get_or_init(|| BaseDirectories::new().get_data_home())
+        .clone()
 }
 
 pub(super) fn data_dirs() -> Vec<PathBuf> {
-    BaseDirectories::new().get_data_dirs()
+    static DATA_DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+
+    DATA_DIRS
+        .get_or_init(|| BaseDirectories::new().get_data_dirs())
+        .clone()
 }
 
 /// Directories to scan for .desktop files, highest priority first.
 pub fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
+    static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
-    if let Some(home) = data_home() {
-        dirs.push(home.join("applications"));
-        dirs.push(home.join("flatpak/exports/share/applications"));
-    }
+    DIRS.get_or_init(|| {
+        let mut dirs = Vec::new();
 
-    if let Some(home) = home_dir() {
-        dirs.push(home.join(".local/share/flatpak/exports/share/applications"));
-        dirs.push(home.join(".nix-profile/share/applications"));
-    }
+        if let Some(home) = data_home() {
+            dirs.push(home.join("applications"));
+            dirs.push(home.join("flatpak/exports/share/applications"));
+        }
 
-    for dir in data_dirs() {
-        dirs.push(dir.join("applications"));
-    }
+        if let Some(home) = home_dir() {
+            dirs.push(home.join(".local/share/flatpak/exports/share/applications"));
+            dirs.push(home.join(".nix-profile/share/applications"));
+        }
 
-    dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
-    dirs.push(PathBuf::from("/var/lib/snapd/desktop/applications"));
-    dirs.push(PathBuf::from("/run/current-system/sw/share/applications"));
+        for dir in data_dirs() {
+            dirs.push(dir.join("applications"));
+        }
 
-    if let Some(user) = non_empty_env("USER") {
-        let mut profile = PathBuf::from("/etc/profiles/per-user");
-        profile.push(user);
-        dirs.push(profile.join("share/applications"));
-    }
+        dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
+        dirs.push(PathBuf::from("/var/lib/snapd/desktop/applications"));
+        dirs.push(PathBuf::from("/run/current-system/sw/share/applications"));
 
-    let mut seen = HashSet::new();
+        if let Some(user) = non_empty_env("USER") {
+            let mut profile = PathBuf::from("/etc/profiles/per-user");
+            profile.push(user);
+            dirs.push(profile.join("share/applications"));
+        }
 
-    dirs.retain(|dir| seen.insert(dir.clone()));
+        let mut seen = HashSet::new();
 
-    dirs
+        dirs.retain(|dir| seen.insert(dir.clone()));
+
+        dirs
+    })
+    .clone()
 }
 
 const XWAYLAND_SHIM_MARKER: &str = "X-XWAYLAND-ICON-SHIM=1";
@@ -97,7 +119,7 @@ pub(crate) fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 enum CachedFile {
     Shim,
     Invalid,
@@ -117,10 +139,253 @@ fn parse_cache() -> &'static Mutex<HashMap<PathBuf, CachedParse>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+type ContentStamp = (Option<SystemTime>, u64);
+type ContentCache = HashMap<PathBuf, (ContentStamp, Arc<str>)>;
+
+fn content_cache() -> &'static Mutex<ContentCache> {
+    static CACHE: OnceLock<Mutex<ContentCache>> = OnceLock::new();
+
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_content_with_stamp(
+    path: &Path,
+    modified: Option<SystemTime>,
+    len: u64,
+) -> Option<Arc<str>> {
+    {
+        let cache = content_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if let Some((stamp, content)) = cache.get(path)
+            && stamp.0 == modified
+            && stamp.1 == len
+        {
+            return Some(content.clone());
+        }
+    }
+
+    let content: Arc<str> = Arc::from(fs::read_to_string(path).ok()?);
+    let mut cache = content_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    cache.insert(path.to_path_buf(), ((modified, len), content.clone()));
+
+    Some(content)
+}
+
+pub(super) fn cached_content(path: &Path) -> Option<Arc<str>> {
+    let (modified, len) = file_stamp(path)?;
+
+    cached_content_with_stamp(path, modified, len)
+}
+
 fn file_stamp(path: &Path) -> Option<(Option<SystemTime>, u64)> {
     let metadata = fs::metadata(path).ok()?;
 
     Some((metadata.modified().ok(), metadata.len()))
+}
+
+fn cache_dirty() -> &'static AtomicBool {
+    static DIRTY: AtomicBool = AtomicBool::new(false);
+
+    &DIRTY
+}
+
+fn mark_cache_dirty() {
+    cache_dirty().store(true, Ordering::Release);
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DiskParse {
+    modified: Option<(u64, u32)>,
+    len: u64,
+    file: CachedFile,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DiskPackage {
+    source: Source,
+    modified: (u64, u32),
+    package: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DiskCache {
+    version: u32,
+    files: Vec<(PathBuf, DiskParse)>,
+    packages: Vec<(PathBuf, DiskPackage)>,
+}
+
+fn time_to_parts(time: SystemTime) -> Option<(u64, u32)> {
+    let elapsed = time.duration_since(UNIX_EPOCH).ok()?;
+
+    Some((elapsed.as_secs(), elapsed.subsec_nanos()))
+}
+
+fn parts_to_time(secs: u64, nanos: u32) -> Option<SystemTime> {
+    UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+}
+
+fn disk_cache_path() -> Option<PathBuf> {
+    let base = env::var_os("XDG_CACHE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|home| home.join(".cache")))?;
+
+    Some(base.join("applist").join("discovery-v1.json"))
+}
+
+fn decode_disk_cache(bytes: &[u8]) -> Option<DiskCache> {
+    let disk = serde_json::from_slice::<DiskCache>(bytes).ok()?;
+
+    (disk.version == DISCOVERY_CACHE_VERSION).then_some(disk)
+}
+
+fn ensure_disk_cache_loaded() {
+    static LOADED: Once = Once::new();
+
+    LOADED.call_once(|| {
+        let Some(path) = disk_cache_path() else {
+            return;
+        };
+        let Ok(bytes) = fs::read(path) else {
+            return;
+        };
+        let Some(disk) = decode_disk_cache(&bytes) else {
+            return;
+        };
+
+        {
+            let mut cache = parse_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+            for (path, parse) in disk.files {
+                let Some((secs, nanos)) = parse.modified else {
+                    continue;
+                };
+                let Some(modified) = parts_to_time(secs, nanos) else {
+                    continue;
+                };
+
+                if let CachedFile::Entry(entry) = &parse.file
+                    && entry.source != Source::from_path(&path)
+                {
+                    continue;
+                }
+
+                cache.entry(path).or_insert(CachedParse {
+                    modified: Some(modified),
+                    len: parse.len,
+                    file: parse.file,
+                });
+            }
+        }
+
+        {
+            let mut cache = package_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+            for (path, package) in disk.packages {
+                let Some(modified) = parts_to_time(package.modified.0, package.modified.1) else {
+                    continue;
+                };
+
+                cache.entry(path).or_insert(CachedPackage {
+                    source: package.source,
+                    modified,
+                    package: package.package,
+                });
+            }
+        }
+    });
+}
+
+fn persist_disk_cache() {
+    if !cache_dirty().swap(false, Ordering::AcqRel) {
+        return;
+    }
+
+    let Some(path) = disk_cache_path() else {
+        return;
+    };
+
+    let files: Vec<(PathBuf, DiskParse)> = {
+        let cache = parse_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        cache
+            .iter()
+            .filter_map(|(path, parse)| {
+                let modified = parse.modified.and_then(time_to_parts)?;
+
+                Some((
+                    path.clone(),
+                    DiskParse {
+                        modified: Some(modified),
+                        len: parse.len,
+                        file: parse.file.clone(),
+                    },
+                ))
+            })
+            .collect()
+    };
+    let packages: Vec<(PathBuf, DiskPackage)> = {
+        let cache = package_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        cache
+            .iter()
+            .filter_map(|(path, package)| {
+                let modified = time_to_parts(package.modified)?;
+
+                Some((
+                    path.clone(),
+                    DiskPackage {
+                        source: package.source,
+                        modified,
+                        package: package.package.clone(),
+                    },
+                ))
+            })
+            .collect()
+    };
+    let disk = DiskCache {
+        version: DISCOVERY_CACHE_VERSION,
+        files,
+        packages,
+    };
+    let Ok(bytes) = serde_json::to_vec(&disk) else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+
+    let _ = fs::create_dir_all(parent);
+
+    let temporary = path.with_file_name(format!(
+        "{}.{}.tmp",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("cache"),
+        std::process::id()
+    ));
+
+    if fs::write(&temporary, &bytes).is_err() {
+        let _ = fs::remove_file(&temporary);
+        return;
+    }
+
+    if fs::rename(&temporary, &path).is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
 }
 
 /// Reads and parses a desktop file once per modification time and size.
@@ -142,7 +407,7 @@ fn cached_entry(path: &Path) -> CachedFile {
         }
     }
 
-    let Ok(content) = fs::read_to_string(path) else {
+    let Some(content) = cached_content_with_stamp(path, modified, len) else {
         return CachedFile::Invalid;
     };
 
@@ -169,6 +434,7 @@ fn cached_entry(path: &Path) -> CachedFile {
             },
         );
     }
+    mark_cache_dirty();
 
     file
 }
@@ -213,8 +479,13 @@ where
         let mut cache = package_cache()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cached_len = cache.len();
 
         cache.retain(|path, _| path.exists());
+
+        if cache.len() != cached_len {
+            mark_cache_dirty();
+        }
 
         for (path, source) in items {
             let Some(modified) = modified_time(path) else {
@@ -275,6 +546,7 @@ where
                 package: package.clone(),
             },
         );
+        mark_cache_dirty();
     }
 
     resolved
@@ -298,8 +570,7 @@ fn finalize_entries(mut entries: Vec<DesktopEntry>) -> Vec<DesktopEntry> {
     entries
 }
 
-/// Scans XDG and well-known application directories, deduplicated by desktop file ID.
-pub fn applications() -> Vec<DesktopEntry> {
+fn scan_applications() -> Vec<DesktopEntry> {
     let mut seen_ids: HashMap<String, Option<usize>> = HashMap::new();
     let mut apps: Vec<DesktopEntry> = Vec::new();
 
@@ -332,7 +603,47 @@ pub fn applications() -> Vec<DesktopEntry> {
         }
     }
 
-    finalize_entries(apps)
+    apps
+}
+
+/// Scans XDG and well-known application directories without querying packages.
+///
+/// Package names stay empty; use [`package_names_for`] to resolve them later.
+pub fn applications_without_packages() -> Vec<DesktopEntry> {
+    ensure_disk_cache_loaded();
+
+    let apps = scan_applications();
+
+    persist_disk_cache();
+
+    apps
+}
+
+/// Scans XDG and well-known application directories, deduplicated by desktop file ID.
+pub fn applications() -> Vec<DesktopEntry> {
+    ensure_disk_cache_loaded();
+
+    let apps = scan_applications();
+    let apps = finalize_entries(apps);
+
+    persist_disk_cache();
+
+    apps
+}
+
+/// Resolves owning package names for entries, reusing the persistent cache.
+pub fn package_names_for(entries: &[DesktopEntry]) -> HashMap<PathBuf, String> {
+    ensure_disk_cache_loaded();
+
+    let items: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.path.clone(), entry.source))
+        .collect();
+    let packages = resolve_packages_cached(&items);
+
+    persist_disk_cache();
+
+    packages
 }
 
 pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
@@ -460,5 +771,30 @@ mod tests {
         assert_eq!(calls.get(), 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_corrupt_and_outdated_disk_cache() {
+        use super::{DISCOVERY_CACHE_VERSION, DiskCache, decode_disk_cache};
+
+        assert!(decode_disk_cache(b"not json").is_none());
+
+        let outdated = DiskCache {
+            version: DISCOVERY_CACHE_VERSION + 1,
+            files: Vec::new(),
+            packages: Vec::new(),
+        };
+        let bytes = serde_json::to_vec(&outdated).unwrap();
+
+        assert!(decode_disk_cache(&bytes).is_none());
+
+        let current = DiskCache {
+            version: DISCOVERY_CACHE_VERSION,
+            files: Vec::new(),
+            packages: Vec::new(),
+        };
+        let bytes = serde_json::to_vec(&current).unwrap();
+
+        assert!(decode_disk_cache(&bytes).is_some());
     }
 }

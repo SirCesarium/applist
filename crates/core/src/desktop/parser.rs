@@ -1,10 +1,17 @@
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use freedesktop_desktop_entry::{DesktopEntry as FreedesktopEntry, get_languages_from_env};
 
 use super::entry::DesktopEntry;
 use super::source::Source;
+
+fn locales() -> &'static [String] {
+    static LOCALES: OnceLock<Vec<String>> = OnceLock::new();
+
+    LOCALES.get_or_init(get_languages_from_env)
+}
 
 fn split_list(values: Option<Vec<&str>>) -> Vec<String> {
     values
@@ -18,19 +25,19 @@ fn split_list(values: Option<Vec<&str>>) -> Vec<String> {
 
 /// Parses a .desktop file from text that was already read from disk.
 pub fn parse_desktop_entry_content(path: &Path, content: &str) -> Option<DesktopEntry> {
-    let entry = FreedesktopEntry::from_str(path, content, None::<&[String]>).ok()?;
+    let entry = FreedesktopEntry::from_str(path, content, Some(locales())).ok()?;
 
     if entry.type_() != Some("Application") {
         return None;
     }
 
-    let locales = get_languages_from_env();
-    let name = entry.name(&locales).map(|name| name.into_owned());
-    let generic_name = entry.generic_name(&locales).map(|value| value.into_owned());
-    let comment = entry.comment(&locales).map(|value| value.into_owned());
+    let locales = locales();
+    let name = entry.name(locales).map(|name| name.into_owned());
+    let generic_name = entry.generic_name(locales).map(|value| value.into_owned());
+    let comment = entry.comment(locales).map(|value| value.into_owned());
     let categories = split_list(entry.categories());
     let keywords = entry
-        .keywords(&locales)
+        .keywords(locales)
         .unwrap_or_default()
         .into_iter()
         .map(|value| value.trim().to_string())

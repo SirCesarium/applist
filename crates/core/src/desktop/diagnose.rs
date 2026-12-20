@@ -1,10 +1,10 @@
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::discovery::search_dirs;
+use super::discovery::{cached_content, search_dirs};
+use super::edit::{APPLIST_KEY, entry_key};
 use super::entry::DesktopEntry;
 use super::icon::resolve_raster_icon;
 use super::launch::{LaunchError, plan_launch, plan_launch_from_content};
@@ -12,7 +12,6 @@ use super::menu::{MenuHide, menu_hide_reason};
 use super::overrides::{
     AppOverride, OverrideError, OverrideKind, list_overrides, list_overrides_in, remove_override,
 };
-use super::edit::{APPLIST_KEY, entry_key};
 use super::visibility::local_apps_dir;
 
 /// Importance of a diagnostic finding.
@@ -187,7 +186,8 @@ pub fn diagnose_app(entry: &DesktopEntry, desktops: &[String]) -> AppDiagnosis {
 pub(crate) fn diagnose_issues(entry: &DesktopEntry, desktops: &[String]) -> Vec<Issue> {
     let mut issues = Vec::new();
     let menu_hide = menu_hide_reason(entry, desktops);
-    let content = fs::read_to_string(&entry.path).ok();
+    let content = cached_content(&entry.path);
+    let content = content.as_deref();
 
     if let Some(reason) = menu_hide {
         let hidden_issue = match reason {
@@ -220,7 +220,7 @@ pub(crate) fn diagnose_issues(entry: &DesktopEntry, desktops: &[String]) -> Vec<
         }
     }
 
-    let launch_result = match content.as_deref() {
+    let launch_result = match content {
         Some(content) => plan_launch_from_content(entry, content),
         None => plan_launch(entry),
     };
@@ -245,9 +245,7 @@ pub(crate) fn diagnose_issues(entry: &DesktopEntry, desktops: &[String]) -> Vec<
         }
     }
 
-    let applist_mode = content
-        .as_deref()
-        .and_then(|content| entry_key(content, APPLIST_KEY));
+    let applist_mode = content.and_then(|content| entry_key(content, APPLIST_KEY));
 
     if let Some(mode) = &applist_mode {
         issues.push(issue(
@@ -287,13 +285,12 @@ pub fn doctor_report_with_health(
     desktops: &[String],
     overrides: &[AppOverride],
 ) -> (DoctorReport, Vec<Health>) {
+    let diagnosed = diagnose_all(apps, desktops);
     let mut diagnoses = Vec::new();
     let mut health = Vec::with_capacity(apps.len());
 
-    for entry in apps {
-        let issues = diagnose_issues(entry, desktops);
-
-        health.push(health_from_issues(&issues));
+    for (entry, (issues, entry_health)) in apps.iter().zip(diagnosed) {
+        health.push(entry_health);
 
         if !issues.is_empty() {
             diagnoses.push(AppDiagnosis {
@@ -310,6 +307,64 @@ pub fn doctor_report_with_health(
     };
 
     (report, health)
+}
+
+fn diagnose_all(apps: &[DesktopEntry], desktops: &[String]) -> Vec<(Vec<Issue>, Health)> {
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .clamp(1, 8)
+        .min(apps.len());
+
+    if workers <= 1 || apps.len() < 8 {
+        return apps
+            .iter()
+            .map(|entry| {
+                let issues = diagnose_issues(entry, desktops);
+                let health = health_from_issues(&issues);
+
+                (issues, health)
+            })
+            .collect();
+    }
+
+    let chunk_size = apps.len().div_ceil(workers);
+    let results: Vec<(Vec<Issue>, Health)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = apps
+            .chunks(chunk_size)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|entry| {
+                            let issues = diagnose_issues(entry, desktops);
+                            let health = health_from_issues(&issues);
+
+                            (issues, health)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+
+    if results.len() == apps.len() {
+        return results;
+    }
+
+    apps.iter()
+        .map(|entry| {
+            let issues = diagnose_issues(entry, desktops);
+            let health = health_from_issues(&issues);
+
+            (issues, health)
+        })
+        .collect()
 }
 
 fn orphan_overrides_from(overrides: &[AppOverride]) -> Vec<OrphanOverride> {
