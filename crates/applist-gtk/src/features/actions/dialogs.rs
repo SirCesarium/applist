@@ -39,7 +39,7 @@ pub fn show_uninstall_dialog(ui: &Ui, app: DesktopEntry, plan: UninstallPlan, co
 
     if plan.affected.len() > 1 {
         let affected_row = ActionRow::builder()
-        .use_markup(false)
+            .use_markup(false)
             .title("Desktop entries affected")
             .subtitle(plan.affected.join(", "))
             .build();

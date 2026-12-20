@@ -233,7 +233,11 @@ fn portage_metadata(package: &str) -> AppMetadata {
     else {
         return AppMetadata::default();
     };
-    let read = |file: &str| fs::read_to_string(dir.join(file)).ok().and_then(|v| clean(&v));
+    let read = |file: &str| {
+        fs::read_to_string(dir.join(file))
+            .ok()
+            .and_then(|v| clean(&v))
+    };
     let version = dir
         .file_name()
         .and_then(|value| value.to_str())
@@ -319,7 +323,7 @@ pub fn describe_app(app: &DesktopEntry) -> AppMetadata {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_size, parse_flatpak_info, parse_pacman_info, parse_size, parse_rpm_info};
+    use super::{format_size, parse_flatpak_info, parse_pacman_info, parse_rpm_info, parse_size};
 
     #[test]
     fn formats_and_parses_sizes() {
@@ -345,7 +349,9 @@ mod tests {
 
     #[test]
     fn parses_rpm_and_flatpak_output() {
-        let rpm = parse_rpm_info("Version : 2.0\nSize : 4096\nLicense : MIT\nURL : https://example.org\n");
+        let rpm = parse_rpm_info(
+            "Version : 2.0\nSize : 4096\nLicense : MIT\nURL : https://example.org\n",
+        );
         assert_eq!(rpm.version.as_deref(), Some("2.0"));
         assert_eq!(rpm.size_bytes, Some(4096));
         assert_eq!(rpm.license.as_deref(), Some("MIT"));

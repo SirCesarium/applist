@@ -122,7 +122,6 @@ impl LaunchRunner for SystemLaunchRunner {
     }
 }
 
-
 /// Expands the `%i` field code to `--icon <icon>` as required by the desktop spec.
 fn expand_icon_field(exec: &str) -> String {
     let chars: Vec<char> = exec.chars().collect();
