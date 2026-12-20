@@ -3,15 +3,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::spawn;
 
+use adw::ActionRow;
 use adw::ViewStackPage;
 use adw::prelude::*;
-use adw::ActionRow;
 use applist_core::desktop::{DoctorReport, FixOutcome, IssueSeverity, apply_fixes};
 use gtk::gio;
 use gtk::glib::{BoxedAnyObject, WeakRef};
-use gtk::{
-    Builder, Button, Label, ListView, NoSelection, PolicyType, ScrolledWindow,
-};
+use gtk::{Builder, Button, Label, ListView, NoSelection, PolicyType, ScrolledWindow};
 
 use crate::app::{Msg, Ui};
 use crate::features::actions::{ask_confirmation_with_extra, toast};
@@ -46,6 +44,22 @@ pub struct DoctorUi {
 }
 
 impl DoctorUi {
+    pub fn placeholder() -> Self {
+        Self {
+            stat_apps: WeakRef::new(),
+            stat_errors: WeakRef::new(),
+            stat_warnings: WeakRef::new(),
+            content: WeakRef::new(),
+            store: gio::ListStore::new::<BoxedAnyObject>(),
+            fix: WeakRef::new(),
+            tab_page: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    pub fn is_built(&self) -> bool {
+        self.content.upgrade().is_some()
+    }
+
     pub fn set_tab_page(&self, page: ViewStackPage) {
         *self.tab_page.borrow_mut() = Some(page.downgrade());
     }
@@ -74,7 +88,7 @@ impl DoctorUi {
 }
 
 fn install_factory(ui: &Ui) {
-    let Some(list) = ui.doctor.content.upgrade() else {
+    let Some(list) = ui.doctor().content.upgrade() else {
         return;
     };
     let ui_bind = ui.clone();
@@ -103,7 +117,7 @@ fn install_factory(ui: &Ui) {
 pub fn connect_doctor(ui: &Ui) {
     install_factory(ui);
 
-    let Some(fix_button) = ui.doctor.fix.upgrade() else {
+    let Some(fix_button) = ui.doctor().fix.upgrade() else {
         return;
     };
     let ui_click = ui.clone();
@@ -197,46 +211,75 @@ fn summarize_fixes(outcomes: &[FixOutcome], failed: usize) -> String {
 }
 
 pub fn show_loading(ui: &Ui) {
-    replace_items(&ui.doctor.store, (0..4).map(|_| DoctorItem::Skeleton).collect());
+    let doctor = ui.doctor();
+
+    if !doctor.is_built() {
+        return;
+    }
+
+    replace_items(
+        &doctor.store,
+        (0..4).map(|_| DoctorItem::Skeleton).collect(),
+    );
 }
 
 pub fn refresh_doctor(ui: &Ui) {
-    let (report, app_count) = {
+    let doctor = ui.doctor();
+    let (report, app_count, diagnostics_ready) = {
         let state = ui.state.borrow();
 
         if !state.loaded {
             return;
         }
 
-        (state.report.clone(), state.apps.len())
+        (
+            state.report.clone(),
+            state.apps.len(),
+            state.diagnostics_ready,
+        )
     };
+
+    if !diagnostics_ready {
+        update_tab_badge(ui, 0);
+
+        if doctor.is_built() {
+            show_loading(ui);
+        }
+
+        return;
+    }
 
     let Some(report) = report else {
         return;
     };
+
+    update_tab_badge(ui, report.problem_count());
+
+    if !doctor.is_built() {
+        return;
+    }
+
     let errors = report.error_count();
     let orphans = report.orphan_overrides.len();
     let warnings = report.warning_count() + orphans;
 
-    if let Some(label) = ui.doctor.stat_apps.upgrade() {
+    if let Some(label) = doctor.stat_apps.upgrade() {
         label.set_label(&app_count.to_string());
     }
 
-    if let Some(label) = ui.doctor.stat_errors.upgrade() {
+    if let Some(label) = doctor.stat_errors.upgrade() {
         label.set_label(&errors.to_string());
     }
 
-    if let Some(label) = ui.doctor.stat_warnings.upgrade() {
+    if let Some(label) = doctor.stat_warnings.upgrade() {
         label.set_label(&warnings.to_string());
     }
 
-    replace_items(&ui.doctor.store, collect_items(&report));
+    replace_items(&doctor.store, collect_items(&report));
 
-    if let Some(button) = ui.doctor.fix.upgrade() {
+    if let Some(button) = doctor.fix.upgrade() {
         button.set_sensitive(orphans > 0);
     }
-
-    update_tab_badge(ui, report.problem_count());
 }
 
 fn collect_items(report: &Arc<DoctorReport>) -> Vec<DoctorItem> {
@@ -272,7 +315,7 @@ fn collect_items(report: &Arc<DoctorReport>) -> Vec<DoctorItem> {
 
 fn update_tab_badge(ui: &Ui, problem_count: usize) {
     let Some(page) = ui
-        .doctor
+        .doctor()
         .tab_page
         .borrow()
         .as_ref()
@@ -297,6 +340,7 @@ fn update_tab_badge(ui: &Ui, problem_count: usize) {
 }
 
 pub fn show_doctor(ui: &Ui) {
+    crate::app::ensure_doctor(ui);
     refresh_doctor(ui);
 
     if let Some(nav) = ui.nav.upgrade() {

@@ -2,13 +2,62 @@ use std::sync::Arc;
 use std::thread::spawn;
 
 use adw::prelude::*;
+use applist_core::desktop::{AppFilter, DesktopEntry, DoctorReport, FilterIndex, Health};
 
-use crate::app::{Msg, Ui, ViewData, default_filter};
+use crate::app::{ComputedView, Msg, Ui, ViewData, default_filter};
 use crate::features::applications::refresh_applications;
-use crate::features::filters::UI_FACETS;
+use crate::features::filters::{UI_FACETS, refresh_panels};
 use crate::features::overview::refresh_overview;
 use crate::features::search::refresh_search_if_visible;
-use applist_core::desktop::{AppFilter, DoctorReport, FilterIndex};
+
+/// Computes filtered lists, search matches, overview entries and facet counts.
+pub(crate) fn compute_view(
+    apps: &[DesktopEntry],
+    desktops: &[String],
+    health: &[Health],
+    filter: &AppFilter,
+    query: &str,
+) -> ComputedView {
+    let index = FilterIndex::new(apps, desktops, health);
+    let (app_indices, facets) = index.indices_and_facets(filter, &UI_FACETS);
+    let total = app_indices.len();
+
+    let mut search_filter = filter.clone();
+    search_filter.query = query.trim().to_string();
+    let search_indices = index.matching_indices(&search_filter);
+    let search_total = search_indices.len();
+
+    let base_facets = index.facets(&AppFilter::new(), &UI_FACETS);
+    let overview_indices: Vec<usize> = index
+        .matching_indices(&default_filter())
+        .into_iter()
+        .filter(|&index| !apps[index].is_self())
+        .collect();
+    // Count only applist-hidden entries: NoDisplay set without a package Hidden flag.
+    let overview_hidden = apps
+        .iter()
+        .filter(|app| app.no_display && !app.is_hidden)
+        .count();
+
+    ComputedView {
+        app_indices: Arc::new(app_indices),
+        total,
+        search_indices: Arc::new(search_indices),
+        search_total,
+        facets,
+        base_facets,
+        overview_indices: Arc::new(overview_indices),
+        overview_hidden,
+    }
+}
+
+pub(crate) fn current_query(ui: &Ui) -> String {
+    ui.search()
+        .entry
+        .upgrade()
+        .map(|entry| entry.text().to_string())
+        .unwrap_or_default()
+}
 
 fn spawn_view(ui: &Ui) {
     let (
@@ -35,12 +84,6 @@ fn spawn_view(ui: &Ui) {
         } else {
             AppFilter::new()
         };
-        let query = ui
-            .search
-            .entry
-            .upgrade()
-            .map(|entry| entry.text().to_string())
-            .unwrap_or_default();
 
         (
             generation,
@@ -50,49 +93,26 @@ fn spawn_view(ui: &Ui) {
             state.desktops.clone(),
             state.health.clone(),
             filter,
-            query,
+            current_query(ui),
             collect_problem_count(state.report.as_deref()),
         )
     };
     let tx = ui.tx.clone();
 
     spawn(move || {
-        let index = FilterIndex::new(&apps, &desktops, &health);
-        let (app_indices, facets) = index.indices_and_facets(&filter, &UI_FACETS);
-        let total = app_indices.len();
-        let app_indices = Arc::new(app_indices);
-
-        let mut search_filter = filter;
-        search_filter.query = query.trim().to_string();
-        let search_indices = index.matching_indices(&search_filter);
-        let search_total = search_indices.len();
-        let search_indices = Arc::new(search_indices);
-
-        let base_facets = index.facets(&AppFilter::new(), &UI_FACETS);
-        let overview_indices: Vec<usize> = index
-            .matching_indices(&default_filter())
-            .into_iter()
-            .filter(|&index| !apps[index].is_self())
-            .collect();
-        let overview_indices = Arc::new(overview_indices);
-        // Count only applist-hidden entries: NoDisplay set without a package Hidden flag.
-        let overview_hidden = apps
-            .iter()
-            .filter(|app| app.no_display && !app.is_hidden)
-            .count();
-
+        let computed = compute_view(&apps, &desktops, &health, &filter, &query);
         let view = ViewData {
             filter_revision,
             data_generation,
             apps,
-            app_indices,
-            total,
-            search_indices,
-            search_total,
-            facets,
-            base_facets,
-            overview_indices,
-            overview_hidden,
+            app_indices: computed.app_indices,
+            total: computed.total,
+            search_indices: computed.search_indices,
+            search_total: computed.search_total,
+            facets: computed.facets,
+            base_facets: computed.base_facets,
+            overview_indices: computed.overview_indices,
+            overview_hidden: computed.overview_hidden,
             problem_count,
         };
 
@@ -107,6 +127,11 @@ pub fn request_view(ui: &Ui) {
         state.filter_revision = state.filter_revision.wrapping_add(1);
     }
 
+    spawn_view(ui);
+}
+
+/// Recomputes facets and health-dependent views without rebuilding app cards.
+pub(crate) fn refresh_view_data(ui: &Ui) {
     spawn_view(ui);
 }
 
@@ -140,6 +165,8 @@ pub fn apply_view(ui: &Ui, generation: u64, view: ViewData) {
 
     if refresh_apps {
         refresh_applications(ui);
+    } else {
+        refresh_panels(ui);
     }
 
     refresh_search_if_visible(ui);

@@ -33,7 +33,10 @@ pub fn app_card(ui: &Ui, app: &DesktopEntry) -> Widget {
     card.append(&top);
 
     card.append(&title_row(app, "title-3"));
-    card.append(&one_line_label(&app_card_subtitle(app), &["caption", "dim-label"]));
+    card.append(&one_line_label(
+        &app_card_subtitle(app),
+        &["caption", "dim-label"],
+    ));
 
     let actions = Box::new(Orientation::Horizontal, 6);
     actions.set_margin_top(6);

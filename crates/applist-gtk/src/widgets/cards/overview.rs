@@ -38,7 +38,10 @@ pub fn overview_card(ui: &Ui, app: &DesktopEntry) -> OverviewCard {
     title.set_ellipsize(EllipsizeMode::End);
     title.set_wrap(false);
     card.append(&title);
-    card.append(&one_line_label(&app_card_subtitle(app), &["caption", "dim-label"]));
+    card.append(&one_line_label(
+        &app_card_subtitle(app),
+        &["caption", "dim-label"],
+    ));
 
     let click = GestureClick::new();
     let ui_click = ui.clone();

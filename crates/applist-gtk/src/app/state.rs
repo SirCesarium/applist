@@ -10,6 +10,7 @@ use applist_core::desktop::{
     UninstallPlan,
 };
 use async_channel::Sender;
+use gtk::Box;
 use gtk::glib::WeakRef;
 
 use crate::features::applications::ApplicationsUi;
@@ -21,7 +22,14 @@ use crate::features::overview::OverviewUi;
 use crate::features::search::SearchUi;
 
 pub enum Msg {
-    Loaded(Loaded),
+    Loaded {
+        load_id: u64,
+        loaded: Loaded,
+    },
+    DetailsReady {
+        load_id: u64,
+        details: DetailsReady,
+    },
     ActionDone {
         message: String,
         reload: bool,
@@ -52,10 +60,26 @@ pub enum Msg {
 pub struct Loaded {
     pub apps: Vec<DesktopEntry>,
     pub desktops: Vec<String>,
+    pub icons: HashMap<String, PathBuf>,
+    pub view: ComputedView,
+}
+
+pub struct DetailsReady {
+    pub packages: HashMap<PathBuf, String>,
     pub overrides: Vec<AppOverride>,
     pub report: DoctorReport,
     pub health: Vec<Health>,
-    pub icons: HashMap<String, PathBuf>,
+}
+
+pub struct ComputedView {
+    pub app_indices: Arc<Vec<usize>>,
+    pub total: usize,
+    pub search_indices: Arc<Vec<usize>>,
+    pub search_total: usize,
+    pub facets: Vec<Facet>,
+    pub base_facets: Vec<Facet>,
+    pub overview_indices: Arc<Vec<usize>>,
+    pub overview_hidden: usize,
 }
 
 pub struct ViewData {
@@ -86,6 +110,8 @@ pub struct State {
     pub filter: AppFilter,
     pub filters_enabled: bool,
     pub loaded: bool,
+    pub diagnostics_ready: bool,
+    pub load_generation: u64,
     pub search_generation: u64,
     pub filter_revision: u64,
     pub data_generation: u64,
@@ -110,6 +136,8 @@ impl State {
             filter: default_filter(),
             filters_enabled: true,
             loaded: false,
+            diagnostics_ready: false,
+            load_generation: 0,
             search_generation: 0,
             filter_revision: 0,
             data_generation: 0,
@@ -122,6 +150,13 @@ impl State {
 }
 
 #[derive(Clone)]
+pub struct LazyPages {
+    pub applications_host: Box,
+    pub overrides_host: Box,
+    pub doctor_host: Box,
+}
+
+#[derive(Clone)]
 pub struct Ui {
     pub state: Rc<RefCell<State>>,
     pub tx: Sender<Msg>,
@@ -130,12 +165,47 @@ pub struct Ui {
     pub nav: WeakRef<NavigationView>,
     pub tabs: WeakRef<ViewStack>,
     pub overview: OverviewUi,
-    pub applications: ApplicationsUi,
-    pub search: SearchUi,
-    pub overrides: OverridesUi,
-    pub doctor: DoctorUi,
+    pub(crate) applications: Rc<RefCell<ApplicationsUi>>,
+    pub(crate) search: Rc<RefCell<SearchUi>>,
+    pub(crate) overrides: Rc<RefCell<OverridesUi>>,
+    pub(crate) doctor: Rc<RefCell<DoctorUi>>,
+    pub pages: LazyPages,
     pub filters: FiltersUi,
     pub details: DetailsUi,
+}
+
+impl Ui {
+    pub fn applications(&self) -> ApplicationsUi {
+        self.applications.borrow().clone()
+    }
+
+    pub fn search(&self) -> SearchUi {
+        self.search.borrow().clone()
+    }
+
+    pub fn overrides(&self) -> OverridesUi {
+        self.overrides.borrow().clone()
+    }
+
+    pub fn doctor(&self) -> DoctorUi {
+        self.doctor.borrow().clone()
+    }
+
+    pub(crate) fn set_applications(&self, value: ApplicationsUi) {
+        *self.applications.borrow_mut() = value;
+    }
+
+    pub(crate) fn set_search(&self, value: SearchUi) {
+        *self.search.borrow_mut() = value;
+    }
+
+    pub(crate) fn set_overrides(&self, value: OverridesUi) {
+        *self.overrides.borrow_mut() = value;
+    }
+
+    pub(crate) fn set_doctor(&self, value: DoctorUi) {
+        *self.doctor.borrow_mut() = value;
+    }
 }
 
 pub fn default_filter() -> AppFilter {

@@ -9,9 +9,7 @@ use gtk::glib::{BoxedAnyObject, WeakRef, timeout_add_local_once};
 use gtk::{Builder, Label, ListView, NoSelection, SearchEntry, ToggleButton};
 
 use crate::app::{Ui, request_search};
-use crate::widgets::{
-    boxed_factory, message_row, replace_items, search_row, skeleton_search_row,
-};
+use crate::widgets::{boxed_factory, message_row, replace_items, search_row, skeleton_search_row};
 
 #[derive(Clone)]
 enum SearchItem {
@@ -25,7 +23,7 @@ enum SearchItem {
 
 #[derive(Clone)]
 pub struct SearchUi {
-    pub page: NavigationPage,
+    pub page: WeakRef<NavigationPage>,
     pub entry: WeakRef<SearchEntry>,
     pub results: WeakRef<ListView>,
     pub count: WeakRef<Label>,
@@ -35,6 +33,24 @@ pub struct SearchUi {
 }
 
 impl SearchUi {
+    pub fn placeholder() -> Self {
+        let store = gio::ListStore::new::<BoxedAnyObject>();
+
+        Self {
+            page: WeakRef::new(),
+            entry: WeakRef::new(),
+            results: WeakRef::new(),
+            count: WeakRef::new(),
+            filter: WeakRef::new(),
+            filter_toggle: WeakRef::new(),
+            store,
+        }
+    }
+
+    pub fn is_built(&self) -> bool {
+        self.page.upgrade().is_some()
+    }
+
     pub fn from_builder(builder: &Builder) -> Self {
         let page: NavigationPage = builder.object("search_page").unwrap();
         let entry: SearchEntry = builder.object("search_entry").unwrap();
@@ -48,7 +64,7 @@ impl SearchUi {
         results.set_model(Some(&selection));
 
         Self {
-            page,
+            page: page.downgrade(),
             entry: entry.downgrade(),
             results: results.downgrade(),
             count: count.downgrade(),
@@ -60,7 +76,7 @@ impl SearchUi {
 }
 
 fn install_factory(ui: &Ui) {
-    let Some(list) = ui.search.results.upgrade() else {
+    let Some(list) = ui.search().results.upgrade() else {
         return;
     };
     let ui_bind = ui.clone();
@@ -76,7 +92,7 @@ fn install_factory(ui: &Ui) {
 pub fn connect_search(ui: &Ui) {
     install_factory(ui);
 
-    let Some(search_entry) = ui.search.entry.upgrade() else {
+    let Some(search_entry) = ui.search().entry.upgrade() else {
         return;
     };
 
@@ -100,15 +116,30 @@ pub fn connect_search(ui: &Ui) {
 }
 
 pub fn show_loading(ui: &Ui) {
-    replace_items(&ui.search.store, (0..6).map(|_| SearchItem::Skeleton).collect());
+    let search = ui.search();
+
+    if !search.is_built() {
+        return;
+    }
+
+    replace_items(
+        &search.store,
+        (0..6).map(|_| SearchItem::Skeleton).collect(),
+    );
 }
 
 pub fn refresh_search(ui: &Ui) {
+    let search = ui.search();
+
+    if !search.is_built() {
+        return;
+    }
+
     let (apps, indices, total) = {
         let state = ui.state.borrow();
 
         if !state.loaded {
-            if let Some(count) = ui.search.count.upgrade() {
+            if let Some(count) = search.count.upgrade() {
                 count.set_label("Loading applications…");
             }
             return;
@@ -125,7 +156,7 @@ pub fn refresh_search(ui: &Ui) {
         )
     };
 
-    if let Some(count) = ui.search.count.upgrade() {
+    if let Some(count) = search.count.upgrade() {
         count.set_label(&format!("{total} application(s) found"));
     }
 
@@ -142,11 +173,13 @@ pub fn refresh_search(ui: &Ui) {
             .collect()
     };
 
-    replace_items(&ui.search.store, items);
+    replace_items(&search.store, items);
 }
 
 pub fn refresh_search_if_visible(ui: &Ui) {
-    if ui.search.page.is_mapped() {
+    let search = ui.search();
+
+    if search.is_built() && search.page.upgrade().is_some_and(|page| page.is_mapped()) {
         refresh_search(ui);
     }
 }

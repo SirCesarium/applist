@@ -1,6 +1,6 @@
 use crate::app::{Ui, default_filter, request_view};
-use adw::prelude::*;
 use adw::StatusPage;
+use adw::prelude::*;
 use gtk::{Button, Widget};
 
 pub fn empty_applications_card(ui: &Ui) -> Widget {

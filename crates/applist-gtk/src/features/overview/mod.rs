@@ -8,7 +8,9 @@ use gtk::glib::WeakRef;
 use gtk::{Box, Builder, Button, Grid, Image, Label};
 
 use crate::app::Ui;
-use crate::widgets::{OverviewCard, clear_box, clear_grid, issue_row, orphan_row, overview_card};
+use crate::widgets::{
+    OverviewCard, clear_box, clear_grid, issue_row, orphan_row, overview_card, skeleton_problem_row,
+};
 
 #[derive(Clone)]
 pub struct OverviewUi {
@@ -64,7 +66,7 @@ impl OverviewUi {
 }
 
 pub fn refresh_overview(ui: &Ui) {
-    let (apps_len, hidden, problems, apps, visible_indices, report) = {
+    let (apps_len, hidden, problems, apps, visible_indices, report, diagnostics_ready) = {
         let state = ui.state.borrow();
 
         if !state.loaded {
@@ -82,15 +84,42 @@ pub fn refresh_overview(ui: &Ui) {
             view.apps.clone(),
             view.overview_indices.clone(),
             state.report.clone(),
+            state.diagnostics_ready,
         )
     };
 
-    update_stats(ui, apps_len, hidden, problems);
+    update_stats(ui, apps_len, hidden, problems, diagnostics_ready);
     refresh_cards(ui, &apps, &visible_indices);
-    refresh_problems(ui, report.as_deref());
+    refresh_problems(ui, report.as_deref(), diagnostics_ready);
 }
 
-fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize) {
+/// Updates only the diagnostics-driven overview sections.
+pub fn refresh_overview_diagnostics(ui: &Ui) {
+    let (apps_len, hidden, problems, report, diagnostics_ready) = {
+        let state = ui.state.borrow();
+
+        if !state.loaded {
+            return;
+        }
+
+        let Some(view) = state.view.as_ref() else {
+            return;
+        };
+
+        (
+            state.apps.len(),
+            view.overview_hidden,
+            view.problem_count,
+            state.report.clone(),
+            state.diagnostics_ready,
+        )
+    };
+
+    update_stats(ui, apps_len, hidden, problems, diagnostics_ready);
+    refresh_problems(ui, report.as_deref(), diagnostics_ready);
+}
+
+fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize, diagnostics_ready: bool) {
     if let Some(label) = ui.overview.stat_installed.upgrade() {
         label.set_label(&apps_len.to_string());
     }
@@ -105,6 +134,26 @@ fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize) {
 
     if let Some(label) = ui.overview.stat_hidden_label.upgrade() {
         label.set_visible(true);
+    }
+
+    if !diagnostics_ready {
+        if let Some(label) = ui.overview.stat_issues.upgrade() {
+            label.set_visible(false);
+        }
+
+        if let Some(label) = ui.overview.stat_issues_label.upgrade() {
+            label.set_visible(false);
+        }
+
+        if let Some(card) = ui.overview.stat_issues_card.upgrade() {
+            card.set_visible(false);
+        }
+
+        if let Some(section) = ui.overview.problems_section.upgrade() {
+            section.set_visible(true);
+        }
+
+        return;
     }
 
     if let Some(label) = ui.overview.stat_issues.upgrade() {
@@ -177,11 +226,20 @@ fn refresh_cards(ui: &Ui, apps: &[DesktopEntry], visible_indices: &[usize]) {
         .retain(|id, _| shown.contains(id));
 }
 
-fn refresh_problems(ui: &Ui, report: Option<&DoctorReport>) {
+fn refresh_problems(ui: &Ui, report: Option<&DoctorReport>, diagnostics_ready: bool) {
     let Some(box_) = ui.overview.problems_box.upgrade() else {
         return;
     };
     clear_box(&box_);
+
+    if !diagnostics_ready {
+        for _ in 0..3 {
+            box_.append(&skeleton_problem_row());
+        }
+
+        return;
+    }
+
     let mut shown = 0;
 
     if let Some(report) = report {

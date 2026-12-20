@@ -1,10 +1,10 @@
-use adw::prelude::*;
 use adw::Application;
+use adw::prelude::*;
 use applist_core::desktop::{AppFilter, FacetKind};
 use gtk::Button;
 use gtk::gio::SimpleAction;
 
-use crate::app::{Ui, request_view, show_loading_skeleton, spawn_load};
+use crate::app::{Ui, ensure_search, ensure_tab, request_view, show_loading_skeleton, spawn_load};
 use crate::features::actions::toast;
 use crate::features::doctor::show_doctor;
 use crate::features::filters::close_filter_panels;
@@ -18,7 +18,11 @@ pub(crate) fn connect_header(
 ) {
     if let Some(tabs) = ui.tabs.upgrade() {
         let ui_tabs = ui.clone();
-        tabs.connect_notify_local(Some("visible-child"), move |_, _| {
+        tabs.connect_notify_local(Some("visible-child"), move |tabs, _| {
+            if let Some(name) = tabs.visible_child_name() {
+                ensure_tab(&ui_tabs, name.as_str());
+            }
+
             close_filter_panels(&ui_tabs);
         });
     }
@@ -82,14 +86,19 @@ fn open_applications(ui: &Ui, filter: AppFilter) {
 
 fn open_search(ui: &Ui) {
     close_filter_panels(ui);
+    ensure_search(ui);
 
-    if let Some(nav) = ui.nav.upgrade() {
-        nav.push(&ui.search.page);
+    let search = ui.search();
+
+    if let Some(page) = search.page.upgrade()
+        && let Some(nav) = ui.nav.upgrade()
+    {
+        nav.push(&page);
     }
 
     refresh_search(ui);
 
-    if let Some(entry) = ui.search.entry.upgrade() {
+    if let Some(entry) = search.entry.upgrade() {
         entry.grab_focus();
     }
 }

@@ -5,31 +5,47 @@ mod view;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use adw::{
     Application, ApplicationWindow, NavigationPage, NavigationView, ToastOverlay, ViewStack,
 };
 use async_channel::unbounded;
-use gtk::glib::MainContext;
+use gtk::glib::{MainContext, timeout_add_local_once};
 use gtk::{Box, Builder, Button, Revealer, ScrolledWindow, ToggleButton};
 
 use crate::features::actions::{show_uninstall_dialog, toast};
-use crate::features::applications::{ApplicationsUi, connect_applications};
+use crate::features::applications::{
+    ApplicationsUi, connect_applications, refresh_applications,
+    show_loading as show_applications_loading,
+};
 use crate::features::details::{DetailsUi, refresh_open_details};
-use crate::features::doctor::{DoctorUi, connect_doctor};
+use crate::features::doctor::{
+    DoctorUi, connect_doctor, refresh_doctor, show_loading as show_doctor_loading,
+};
 use crate::features::filters::{FiltersUi, attach};
 use crate::features::navigation::{connect_header, connect_menu};
-use crate::features::overrides::{OverridesUi, connect_overrides};
+use crate::features::overrides::{
+    OverridesUi, connect_overrides, refresh_overrides, show_loading as show_overrides_loading,
+};
 use crate::features::overview::OverviewUi;
-use crate::features::search::{SearchUi, connect_search};
+use crate::features::search::{
+    SearchUi, connect_search, refresh_search, show_loading as show_search_loading,
+};
+use crate::trace;
 
-pub(crate) use loading::{apply_loaded, show_loading_skeleton, spawn_load};
-pub use state::{Loaded, Msg, State, Ui, ViewData, default_filter};
+pub(crate) use loading::{apply_details, apply_loaded, show_loading_skeleton, spawn_load};
+pub use state::{
+    ComputedView, DetailsReady, LazyPages, Loaded, Msg, State, Ui, ViewData, default_filter,
+};
 pub(crate) use view::apply_view;
+pub(crate) use view::{current_query, refresh_view_data};
 pub use view::{request_search, request_view};
 
 pub fn activate(app: &Application) {
+    trace::mark("activate: start");
+
     let (tx, rx) = unbounded::<Msg>();
 
     let window_builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/window.ui")));
@@ -51,33 +67,12 @@ pub fn activate(app: &Application) {
     let overview_doctor: Button = overview_builder.object("overview_doctor").unwrap();
     let overview_ui = OverviewUi::from_builder(&overview_builder);
 
-    let applications_builder =
-        Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/applications.ui")));
-    let applications_root: Box = applications_builder.object("applications_root").unwrap();
-    let applications_filter: ToggleButton =
-        applications_builder.object("applications_filter").unwrap();
-    let applications_filter_toggle: ToggleButton = applications_builder
-        .object("applications_filter_toggle")
-        .unwrap();
-    let applications_filter_revealer: Revealer = applications_builder
-        .object("applications_filter_revealer")
-        .unwrap();
-    let applications_ui = ApplicationsUi::from_builder(&applications_builder);
-
-    let search_builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/search.ui")));
-    let search_filter: ToggleButton = search_builder.object("search_filter").unwrap();
-    let search_filter_toggle: ToggleButton = search_builder.object("search_filter_toggle").unwrap();
-    let search_filter_revealer: Revealer = search_builder.object("search_filter_revealer").unwrap();
-    let search_ui = SearchUi::from_builder(&search_builder);
-
-    let overrides_builder =
-        Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/overrides.ui")));
-    let overrides_root: Box = overrides_builder.object("overrides_root").unwrap();
-    let overrides_ui = OverridesUi::from_builder(&overrides_builder);
-
-    let doctor_builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/doctor.ui")));
-    let doctor_root: Box = doctor_builder.object("doctor_root").unwrap();
-    let doctor_ui = DoctorUi::from_builder(&doctor_builder);
+    let applications_host = Box::new(gtk::Orientation::Vertical, 0);
+    let overrides_host = Box::new(gtk::Orientation::Vertical, 0);
+    let doctor_host = Box::new(gtk::Orientation::Vertical, 0);
+    applications_host.set_vexpand(true);
+    overrides_host.set_vexpand(true);
+    doctor_host.set_vexpand(true);
 
     tabs.add_titled_with_icon(
         &overview_root,
@@ -86,24 +81,27 @@ pub fn activate(app: &Application) {
         "go-home-symbolic",
     );
     tabs.add_titled_with_icon(
-        &applications_root,
+        &applications_host,
         Some("applications"),
         "Applications",
         "view-grid-symbolic",
     );
     tabs.add_titled_with_icon(
-        &overrides_root,
+        &overrides_host,
         Some("overrides"),
         "Overrides",
         "emblem-system-symbolic",
     );
     tabs.add_titled_with_icon(
-        &doctor_root,
+        &doctor_host,
         Some("doctor"),
         "Problems",
         "emblem-important-symbolic",
     );
-    doctor_ui.set_tab_page(tabs.page(&doctor_root));
+
+    let doctor_placeholder = DoctorUi::placeholder();
+    doctor_placeholder.set_tab_page(tabs.page(&doctor_host));
+
     nav.push(&main_page);
 
     let ui = Ui {
@@ -114,33 +112,21 @@ pub fn activate(app: &Application) {
         nav: nav.downgrade(),
         tabs: tabs.downgrade(),
         overview: overview_ui,
-        applications: applications_ui,
-        search: search_ui,
-        overrides: overrides_ui,
-        doctor: doctor_ui,
+        applications: Rc::new(RefCell::new(ApplicationsUi::placeholder())),
+        search: Rc::new(RefCell::new(SearchUi::placeholder())),
+        overrides: Rc::new(RefCell::new(OverridesUi::placeholder())),
+        doctor: Rc::new(RefCell::new(doctor_placeholder)),
+        pages: LazyPages {
+            applications_host,
+            overrides_host,
+            doctor_host,
+        },
         filters: FiltersUi::default(),
         details: DetailsUi::default(),
     };
 
     connect_header(&ui, &search_button, &overview_view_all, &overview_doctor);
-    connect_search(&ui);
-    connect_doctor(&ui);
-    connect_applications(&ui);
-    connect_overrides(&ui);
     connect_menu(app, &ui);
-
-    attach(
-        &ui,
-        &applications_filter,
-        &applications_filter_toggle,
-        &applications_filter_revealer,
-    );
-    attach(
-        &ui,
-        &search_filter,
-        &search_filter_toggle,
-        &search_filter_revealer,
-    );
 
     let ui_loop = ui.clone();
     MainContext::default().spawn_local(async move {
@@ -150,15 +136,138 @@ pub fn activate(app: &Application) {
     });
 
     window.set_application(Some(app));
-    show_loading_skeleton(&ui);
-    window.present();
-
     spawn_load(&ui);
+    window.present();
+    trace::mark("window presented");
+
+    // Keep warm starts free of a skeleton flash while still showing progress on
+    // slow first loads.
+    let ui_skeleton = ui.clone();
+    timeout_add_local_once(Duration::from_millis(70), move || {
+        if !ui_skeleton.state.borrow().loaded {
+            show_loading_skeleton(&ui_skeleton);
+            trace::mark("skeleton shown");
+        }
+    });
+    trace::mark("activate: done");
+}
+
+/// Builds the applications tab on first use and wires its filter controls.
+pub(crate) fn ensure_applications(ui: &Ui) {
+    if ui.applications().is_built() {
+        return;
+    }
+
+    trace::mark("lazy: build applications");
+
+    let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/applications.ui")));
+    let root: Box = builder.object("applications_root").unwrap();
+    let filter: ToggleButton = builder.object("applications_filter").unwrap();
+    let filter_toggle: ToggleButton = builder.object("applications_filter_toggle").unwrap();
+    let filter_revealer: Revealer = builder.object("applications_filter_revealer").unwrap();
+
+    ui.set_applications(ApplicationsUi::from_builder(&builder));
+    ui.pages.applications_host.append(&root);
+    connect_applications(ui);
+    attach(ui, &filter, &filter_toggle, &filter_revealer);
+
+    if ui.state.borrow().loaded {
+        refresh_applications(ui);
+    } else {
+        if let Some(subtitle) = ui.applications().subtitle.upgrade() {
+            subtitle.set_label("Loading applications…");
+        }
+
+        show_applications_loading(ui);
+    }
+}
+
+/// Builds the search page on first use.
+pub(crate) fn ensure_search(ui: &Ui) {
+    if ui.search().is_built() {
+        return;
+    }
+
+    trace::mark("lazy: build search");
+
+    let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/search.ui")));
+    let filter: ToggleButton = builder.object("search_filter").unwrap();
+    let filter_toggle: ToggleButton = builder.object("search_filter_toggle").unwrap();
+    let filter_revealer: Revealer = builder.object("search_filter_revealer").unwrap();
+
+    ui.set_search(SearchUi::from_builder(&builder));
+    connect_search(ui);
+    attach(ui, &filter, &filter_toggle, &filter_revealer);
+
+    if ui.state.borrow().loaded {
+        refresh_search(ui);
+    } else {
+        show_search_loading(ui);
+    }
+}
+
+/// Builds the overrides tab on first use.
+pub(crate) fn ensure_overrides(ui: &Ui) {
+    if ui.overrides().is_built() {
+        return;
+    }
+
+    trace::mark("lazy: build overrides");
+
+    let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/overrides.ui")));
+    let root: Box = builder.object("overrides_root").unwrap();
+
+    ui.set_overrides(OverridesUi::from_builder(&builder));
+    ui.pages.overrides_host.append(&root);
+    connect_overrides(ui);
+
+    if ui.state.borrow().loaded {
+        refresh_overrides(ui);
+    } else {
+        show_overrides_loading(ui);
+    }
+}
+
+/// Builds the doctor tab on first use.
+pub(crate) fn ensure_doctor(ui: &Ui) {
+    if ui.doctor().is_built() {
+        return;
+    }
+
+    trace::mark("lazy: build doctor");
+
+    let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/doctor.ui")));
+    let root: Box = builder.object("doctor_root").unwrap();
+    let doctor = DoctorUi::from_builder(&builder);
+
+    if let Some(tabs) = ui.tabs.upgrade() {
+        doctor.set_tab_page(tabs.page(&ui.pages.doctor_host));
+    }
+
+    ui.set_doctor(doctor);
+    ui.pages.doctor_host.append(&root);
+    connect_doctor(ui);
+
+    if ui.state.borrow().loaded {
+        refresh_doctor(ui);
+    } else {
+        show_doctor_loading(ui);
+    }
+}
+
+pub(crate) fn ensure_tab(ui: &Ui, name: &str) {
+    match name {
+        "applications" => ensure_applications(ui),
+        "overrides" => ensure_overrides(ui),
+        "doctor" => ensure_doctor(ui),
+        _ => {}
+    }
 }
 
 fn handle_message(ui: &Ui, message: Msg) {
     match message {
-        Msg::Loaded(loaded) => apply_loaded(ui, loaded),
+        Msg::Loaded { load_id, loaded } => apply_loaded(ui, load_id, loaded),
+        Msg::DetailsReady { load_id, details } => apply_details(ui, load_id, details),
         Msg::ViewReady { generation, view } => apply_view(ui, generation, view),
         Msg::DetailsMetadata { app_id, metadata } => {
             {

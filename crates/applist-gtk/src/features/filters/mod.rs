@@ -59,8 +59,10 @@ pub struct FiltersUi {
 
 pub(crate) fn refresh_filter_buttons(ui: &Ui) {
     let enabled = ui.state.borrow().filters_enabled;
+    let applications = ui.applications();
+    let search = ui.search();
 
-    for toggle in [&ui.applications.filter_toggle, &ui.search.filter_toggle] {
+    for toggle in [&applications.filter_toggle, &search.filter_toggle] {
         if let Some(toggle) = toggle.upgrade() {
             if toggle.is_active() != enabled {
                 toggle.set_active(enabled);
@@ -78,7 +80,10 @@ pub(crate) fn refresh_filter_buttons(ui: &Ui) {
 }
 
 pub fn close_filter_panels(ui: &Ui) {
-    for arrow in [&ui.applications.filter, &ui.search.filter] {
+    let applications = ui.applications();
+    let search = ui.search();
+
+    for arrow in [&applications.filter, &search.filter] {
         if let Some(arrow) = arrow.upgrade() {
             arrow.set_active(false);
         }
@@ -255,6 +260,7 @@ fn collect_options(facets: &[Facet], base_facets: &[Facet]) -> Vec<DesiredGroup>
 fn read_panel_state(ui: &Ui) -> PanelState {
     let state = ui.state.borrow();
     let is_default = state.filter == default_filter() && state.filters_enabled;
+    let diagnostics_ready = state.diagnostics_ready;
     let facets = state
         .view
         .as_ref()
@@ -267,7 +273,7 @@ fn read_panel_state(ui: &Ui) -> PanelState {
         .unwrap_or_default();
 
     PanelState {
-        loaded: state.loaded && state.view.is_some(),
+        loaded: state.loaded && state.view.is_some() && diagnostics_ready,
         filters_enabled: state.filters_enabled,
         is_default,
         facets,

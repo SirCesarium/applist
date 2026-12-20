@@ -32,6 +32,22 @@ pub struct ApplicationsUi {
 }
 
 impl ApplicationsUi {
+    pub fn placeholder() -> Self {
+        let store = gio::ListStore::new::<BoxedAnyObject>();
+
+        Self {
+            grid: WeakRef::new(),
+            subtitle: WeakRef::new(),
+            filter: WeakRef::new(),
+            filter_toggle: WeakRef::new(),
+            store,
+        }
+    }
+
+    pub fn is_built(&self) -> bool {
+        self.grid.upgrade().is_some()
+    }
+
     pub fn from_builder(builder: &Builder) -> Self {
         let grid: GridView = builder.object("applications_grid").unwrap();
         let subtitle: Label = builder.object("applications_subtitle").unwrap();
@@ -53,7 +69,7 @@ impl ApplicationsUi {
 }
 
 pub fn connect_applications(ui: &Ui) {
-    let Some(grid) = ui.applications.grid.upgrade() else {
+    let Some(grid) = ui.applications().grid.upgrade() else {
         return;
     };
     let ui_bind = ui.clone();
@@ -67,19 +83,31 @@ pub fn connect_applications(ui: &Ui) {
 }
 
 pub fn show_loading(ui: &Ui) {
+    let applications = ui.applications();
+
+    if !applications.is_built() {
+        return;
+    }
+
     replace_items(
-        &ui.applications.store,
+        &applications.store,
         (0..9).map(|_| ApplicationItem::Skeleton).collect(),
     );
 }
 
 pub fn refresh_applications(ui: &Ui) {
+    let applications = ui.applications();
+
+    if !applications.is_built() {
+        return;
+    }
+
     let (apps, indices, total) = {
         let state = ui.state.borrow();
 
         if !state.loaded {
             drop(state);
-            if let Some(subtitle) = ui.applications.subtitle.upgrade() {
+            if let Some(subtitle) = applications.subtitle.upgrade() {
                 subtitle.set_label("Loading applications…");
             }
             return;
@@ -92,7 +120,7 @@ pub fn refresh_applications(ui: &Ui) {
         (view.apps.clone(), view.app_indices.clone(), view.total)
     };
 
-    if let Some(subtitle) = ui.applications.subtitle.upgrade() {
+    if let Some(subtitle) = applications.subtitle.upgrade() {
         subtitle.set_label(&format!(
             "{total} application(s) match the current filters."
         ));
@@ -111,6 +139,6 @@ pub fn refresh_applications(ui: &Ui) {
             .collect()
     };
 
-    replace_items(&ui.applications.store, items);
+    replace_items(&applications.store, items);
     refresh_filter_buttons(ui);
 }
