@@ -13,6 +13,10 @@ pub struct FilterArgs {
     #[arg(long, value_delimiter = ',', value_name = "KIND")]
     kind: Vec<String>,
 
+    /// Only show entries from these unified types (comma-separated)
+    #[arg(long = "type", value_delimiter = ',', value_name = "TYPE")]
+    app_type: Vec<String>,
+
     /// Only show entries with this computed menu status
     #[arg(
         long,
@@ -95,6 +99,7 @@ impl FilterArgs {
         AppFilter::new()
             .with_facet(FacetKind::Source, self.source.iter().cloned())
             .with_facet(FacetKind::Kind, self.kind.iter().cloned())
+            .with_facet(FacetKind::Type, self.app_type.iter().cloned())
             .with_facet(FacetKind::Status, self.status.iter().cloned())
             .with_facet(FacetKind::NoDisplay, self.no_display.iter().cloned())
             .with_facet(FacetKind::Hidden, self.hidden.iter().cloned())
