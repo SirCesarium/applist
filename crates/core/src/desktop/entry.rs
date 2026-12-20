@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
+use super::source::Source;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DesktopEntry {
     pub path: PathBuf,
@@ -14,7 +16,7 @@ pub struct DesktopEntry {
     pub icon: Option<String>,
     pub exec: Option<String>,
     pub try_exec: Option<String>,
-    pub source: String,
+    pub source: Source,
     pub package_name: Option<String>,
     pub kind: String,
     pub overrides: Vec<PathBuf>,

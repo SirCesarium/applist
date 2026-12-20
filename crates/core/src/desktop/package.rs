@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const CHUNK_SIZE: usize = 200;
+use super::source::{PackageManager, Source};
 
 fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program)
@@ -13,6 +13,8 @@ fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
 
     String::from_utf8(output.stdout).ok()
 }
+
+const CHUNK_SIZE: usize = 200;
 
 fn path_str(path: &Path) -> Option<&str> {
     path.to_str()
@@ -338,49 +340,48 @@ sys-apps/coreutils-9.4 (/usr/bin/ls)
     }
 }
 
-/// Resolves owning package names for entries in bulk, batching package queries per source.
-pub fn resolve_packages(items: &[(PathBuf, String)]) -> HashMap<PathBuf, String> {
-    let mut by_source: HashMap<&str, Vec<PathBuf>> = HashMap::new();
+impl PackageManager {
+    fn resolve_packages(self, paths: &[PathBuf]) -> HashMap<PathBuf, String> {
+        match self {
+            PackageManager::Apt => dpkg_packages(paths),
+            PackageManager::Pacman => pacman_packages(paths),
+            PackageManager::Dnf | PackageManager::Zypper => rpm_packages(paths),
+            PackageManager::Apk => apk_packages(paths),
+            PackageManager::Xbps => xbps_packages(paths),
+            PackageManager::Portage => portage_packages(paths),
+            PackageManager::Flatpak => paths
+                .iter()
+                .filter_map(|path| flatpak_package(path).map(|package| (path.clone(), package)))
+                .collect(),
+            PackageManager::Snap => paths
+                .iter()
+                .filter_map(|path| snap_package(path).map(|package| (path.clone(), package)))
+                .collect(),
+            PackageManager::Nix => HashMap::new(),
+        }
+    }
+}
+
+/// Resolves owning package names for entries in bulk, batching package queries per manager.
+pub fn resolve_packages(items: &[(PathBuf, Source)]) -> HashMap<PathBuf, String> {
+    let mut by_manager: HashMap<PackageManager, Vec<PathBuf>> = HashMap::new();
 
     for (path, source) in items {
-        by_source
-            .entry(source.as_str())
-            .or_default()
-            .push(path.clone());
+        if let Some(manager) = source.package_manager() {
+            by_manager.entry(manager).or_default().push(path.clone());
+        }
     }
 
     let mut resolved = HashMap::new();
 
-    for (source, paths) in by_source {
-        match source {
-            "apt" => resolved.extend(dpkg_packages(&paths)),
-            "pacman" => resolved.extend(pacman_packages(&paths)),
-            "dnf" | "zypper" => resolved.extend(rpm_packages(&paths)),
-            "apk" => resolved.extend(apk_packages(&paths)),
-            "xbps" => resolved.extend(xbps_packages(&paths)),
-            "portage" => resolved.extend(portage_packages(&paths)),
-            "flatpak" => {
-                for path in paths {
-                    if let Some(package) = flatpak_package(&path) {
-                        resolved.insert(path, package);
-                    }
-                }
-            }
-            "snap" => {
-                for path in paths {
-                    if let Some(package) = snap_package(&path) {
-                        resolved.insert(path, package);
-                    }
-                }
-            }
-            _ => {}
-        }
+    for (manager, paths) in by_manager {
+        resolved.extend(manager.resolve_packages(&paths));
     }
 
     resolved
 }
 
 /// Resolves the owning package name for a single .desktop file.
-pub fn package_for_path(path: &Path, source: &str) -> Option<String> {
-    resolve_packages(&[(path.to_path_buf(), source.to_string())]).remove(path)
+pub fn package_for_path(path: &Path, source: Source) -> Option<String> {
+    resolve_packages(&[(path.to_path_buf(), source)]).remove(path)
 }

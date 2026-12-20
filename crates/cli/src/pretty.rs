@@ -93,7 +93,7 @@ pub fn print_apps(apps: &[DesktopEntry]) -> ExitCode {
 
     for app in apps {
         name_width = name_width.max(display_width(app.name.as_deref().unwrap_or("Unnamed")));
-        source_width = source_width.max(display_width(&app.source));
+        source_width = source_width.max(display_width(app.source.as_str()));
         kind_width = kind_width.max(display_width(&app.kind));
     }
 

@@ -100,7 +100,7 @@ mod tests {
             icon: None,
             exec: None,
             try_exec: None,
-            source: "system".to_string(),
+            source: crate::desktop::source::Source::System,
             package_name: None,
             kind: "native".to_string(),
             overrides: Vec::new(),

@@ -3,6 +3,7 @@ use std::path::Path;
 use freedesktop_desktop_entry::{DesktopEntry as FreedesktopEntry, get_languages_from_env};
 
 use super::entry::DesktopEntry;
+use super::source::Source;
 
 fn split_list(values: Option<Vec<&str>>) -> Vec<String> {
     values
@@ -36,7 +37,7 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
         icon: entry.icon().map(str::to_string),
         exec: entry.exec().map(str::to_string),
         try_exec: entry.try_exec().map(str::to_string),
-        source: String::new(),
+        source: Source::Unknown,
         package_name: None,
         kind: String::new(),
         overrides: Vec::new(),

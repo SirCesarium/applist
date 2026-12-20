@@ -11,6 +11,7 @@ use thiserror::Error;
 use super::discovery::{data_home, home_dir};
 use super::entry::DesktopEntry;
 use super::kind::exec_program;
+use super::source::{PackageManager, Source};
 
 /// Errors produced while planning an uninstall.
 #[derive(Debug, Error)]
@@ -68,7 +69,7 @@ fn package_of(entry: &DesktopEntry) -> Result<String, UninstallError> {
         .clone()
         .ok_or_else(|| UninstallError::MissingPackage {
             id: entry.id.clone(),
-            source_name: entry.source.clone(),
+            source_name: entry.source.as_str().to_string(),
         })
 }
 
@@ -219,7 +220,7 @@ pub fn plan_uninstall(
     apps: &[DesktopEntry],
     keep_data: bool,
 ) -> Result<UninstallPlan, UninstallError> {
-    if entry.source == "nix" {
+    if entry.source == Source::Package(PackageManager::Nix) {
         let (package, args, needs_root) = nix_uninstall(entry)?;
 
         return Ok(UninstallPlan {
@@ -233,7 +234,7 @@ pub fn plan_uninstall(
         });
     }
 
-    if entry.source == "local" {
+    if entry.source == Source::Local {
         return Ok(local_uninstall(entry));
     }
 
@@ -297,7 +298,7 @@ pub fn plan_uninstall(
         .map(|app| app.id.clone())
         .collect();
 
-    let removes = if entry.source == "flatpak" {
+    let removes = if entry.source == Source::Package(PackageManager::Flatpak) {
         if keep_data {
             "the package (user data is kept)".to_string()
         } else {
@@ -662,7 +663,7 @@ mod tests {
             icon: None,
             exec: None,
             try_exec: None,
-            source: source.to_string(),
+            source: source.parse::<crate::desktop::source::Source>().unwrap(),
             package_name: package.map(str::to_string),
             kind: "native".to_string(),
             overrides: Vec::new(),

@@ -1,8 +1,202 @@
+use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
 use std::sync::OnceLock;
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use super::discovery::{data_dirs, data_home, home_dir};
+
+macro_rules! define_package_managers {
+    ($( $variant:ident => $id:literal, $label:literal, $needs_root:literal ),+ $(,)?) => {
+        /// A package manager or application distribution backend.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum PackageManager {
+            $( $variant, )+
+        }
+
+        impl PackageManager {
+            /// Every supported package manager in display order.
+            pub const ALL: &'static [Self] = &[ $( Self::$variant, )+ ];
+
+            /// Stable lowercase identifier used in filters and serialized output.
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $id, )+
+                }
+            }
+
+            /// Human-readable label for UI and reports.
+            pub const fn label(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $label, )+
+                }
+            }
+
+            /// Whether uninstalling through this manager normally needs root.
+            pub const fn needs_root(self) -> bool {
+                match self {
+                    $( Self::$variant => $needs_root, )+
+                }
+            }
+
+            /// Parses a stable identifier, ignoring case and surrounding whitespace.
+            pub fn parse(value: &str) -> Option<Self> {
+                match value.trim().to_ascii_lowercase().as_str() {
+                    $( $id => Some(Self::$variant), )+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+define_package_managers!(
+    Apt => "apt", "APT", true,
+    Pacman => "pacman", "Pacman", true,
+    Dnf => "dnf", "DNF", true,
+    Zypper => "zypper", "Zypper", true,
+    Apk => "apk", "APK", true,
+    Xbps => "xbps", "XBPS", true,
+    Portage => "portage", "Portage", true,
+    Flatpak => "flatpak", "Flatpak", false,
+    Snap => "snap", "Snap", true,
+    Nix => "nix", "Nix", false,
+);
+
+impl fmt::Display for PackageManager {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for PackageManager {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::parse(value).ok_or_else(|| format!("unknown package manager '{value}'"))
+    }
+}
+
+impl Serialize for PackageManager {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+/// Origin of a desktop entry: a package manager or a non-packaged location.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Source {
+    Package(PackageManager),
+    Local,
+    System,
+    Unknown,
+}
+
+impl Source {
+    /// Returns the owning package manager when the source is packaged.
+    pub const fn package_manager(self) -> Option<PackageManager> {
+        match self {
+            Self::Package(manager) => Some(manager),
+            Self::Local | Self::System | Self::Unknown => None,
+        }
+    }
+
+    /// Stable lowercase identifier used in filters and serialized output.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Package(manager) => manager.as_str(),
+            Self::Local => "local",
+            Self::System => "system",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Human-readable label for badges and reports.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Package(manager) => manager.label(),
+            Self::Local => "Local",
+            Self::System => "System",
+            Self::Unknown => "Unknown",
+        }
+    }
+
+    /// Short description of how the application was installed.
+    pub fn install_label(self) -> String {
+        match self {
+            Self::Package(PackageManager::Flatpak) => "Flatpak app".to_string(),
+            Self::Package(PackageManager::Snap) => "Snap package".to_string(),
+            Self::Package(PackageManager::Nix) => "Nix package".to_string(),
+            Self::Local => "Local desktop entry".to_string(),
+            Self::System => "System application".to_string(),
+            Self::Unknown => "Unknown source".to_string(),
+            Self::Package(manager) => format!("{} package", manager.label()),
+        }
+    }
+
+    /// Human-readable install summary including the package name when known.
+    pub fn install_summary(self, package: Option<&str>) -> String {
+        let base = self.install_label();
+
+        match package.map(str::trim).filter(|name| !name.is_empty()) {
+            Some(package) => format!("{base}: {package}"),
+            None => base,
+        }
+    }
+
+    /// Detects the source of a `.desktop` file from its path.
+    pub fn from_path(path: &Path) -> Self {
+        source_for_path(path)
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Source {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if let Some(manager) = PackageManager::parse(value) {
+            return Ok(Self::Package(manager));
+        }
+
+        match value.trim().to_ascii_lowercase().as_str() {
+            "local" => Ok(Self::Local),
+            "system" => Ok(Self::System),
+            "unknown" | "" => Ok(Self::Unknown),
+            other => Err(format!("unknown source '{other}'")),
+        }
+    }
+}
+
+impl Serialize for Source {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Source {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+
+        value.parse().map_err(serde::de::Error::custom)
+    }
+}
 
 fn os_release_ids() -> Vec<String> {
     let Ok(content) = fs::read_to_string("/etc/os-release") else {
@@ -28,10 +222,10 @@ fn os_release_ids() -> Vec<String> {
     ids
 }
 
-fn system_package_manager() -> &'static str {
-    static SOURCE: OnceLock<&'static str> = OnceLock::new();
+fn system_package_manager() -> Option<PackageManager> {
+    static SOURCE: OnceLock<Option<PackageManager>> = OnceLock::new();
 
-    SOURCE.get_or_init(|| {
+    *SOURCE.get_or_init(|| {
         let ids = os_release_ids();
         let has = |name: &str| ids.iter().any(|id| id == name);
 
@@ -39,7 +233,7 @@ fn system_package_manager() -> &'static str {
             .iter()
             .any(|id| has(id))
         {
-            "apt"
+            Some(PackageManager::Apt)
         } else if [
             "arch",
             "manjaro",
@@ -51,7 +245,7 @@ fn system_package_manager() -> &'static str {
         .iter()
         .any(|id| has(id))
         {
-            "pacman"
+            Some(PackageManager::Pacman)
         } else if [
             "fedora",
             "rhel",
@@ -64,17 +258,17 @@ fn system_package_manager() -> &'static str {
         .iter()
         .any(|id| has(id))
         {
-            "dnf"
+            Some(PackageManager::Dnf)
         } else if ["opensuse", "suse", "sles"].iter().any(|id| has(id)) {
-            "zypper"
+            Some(PackageManager::Zypper)
         } else if ["alpine", "postmarketos"].iter().any(|id| has(id)) {
-            "apk"
+            Some(PackageManager::Apk)
         } else if has("void") {
-            "xbps"
+            Some(PackageManager::Xbps)
         } else if ["gentoo", "funtoo"].iter().any(|id| has(id)) {
-            "portage"
+            Some(PackageManager::Portage)
         } else {
-            "system"
+            None
         }
     })
 }
@@ -96,36 +290,67 @@ fn is_nix_path(path: &Path, home: Option<&Path>) -> bool {
         || home.is_some_and(|root| path.starts_with(root.join(".nix-profile")))
 }
 
-/// Returns the origin label for a .desktop file path.
-pub fn source_for_path(path: &Path) -> String {
+/// Returns the source label for a .desktop file path.
+pub fn source_for_path(path: &Path) -> Source {
     let home = home_dir();
     let data_home = data_home();
 
     if is_flatpak_path(path, home.as_deref(), data_home.as_deref()) {
-        return "flatpak".to_string();
+        return Source::Package(PackageManager::Flatpak);
     }
 
     if is_snap_path(path) {
-        return "snap".to_string();
+        return Source::Package(PackageManager::Snap);
     }
 
     if is_nix_path(path, home.as_deref()) {
-        return "nix".to_string();
+        return Source::Package(PackageManager::Nix);
     }
 
     if data_home
         .as_deref()
         .is_some_and(|root| path.starts_with(root.join("applications")))
     {
-        return "local".to_string();
+        return Source::Local;
     }
 
     if data_dirs()
         .iter()
         .any(|root| path.starts_with(root.join("applications")))
     {
-        return system_package_manager().to_string();
+        return system_package_manager()
+            .map(Source::Package)
+            .unwrap_or(Source::System);
     }
 
-    "unknown".to_string()
+    Source::Unknown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PackageManager, Source};
+
+    #[test]
+    fn parses_and_serializes_sources() {
+        assert_eq!(
+            "apt".parse::<Source>().unwrap(),
+            Source::Package(PackageManager::Apt)
+        );
+        assert_eq!(Source::Package(PackageManager::Flatpak).as_str(), "flatpak");
+        assert_eq!(Source::Local.label(), "Local");
+        assert_eq!(Source::Unknown.as_str(), "unknown");
+        assert_eq!("".parse::<Source>().unwrap(), Source::Unknown);
+    }
+
+    #[test]
+    fn formats_install_summaries() {
+        assert_eq!(
+            Source::Package(PackageManager::Apt).install_summary(Some("vim")),
+            "APT package: vim"
+        );
+        assert_eq!(
+            Source::Package(PackageManager::Flatpak).install_summary(None),
+            "Flatpak app"
+        );
+    }
 }

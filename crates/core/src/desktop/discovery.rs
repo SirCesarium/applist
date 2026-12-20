@@ -14,7 +14,7 @@ use super::entry::DesktopEntry;
 use super::kind::kind_for;
 use super::package::resolve_packages;
 use super::parser::parse_desktop_entry;
-use super::source::source_for_path;
+use super::source::Source;
 
 pub(super) fn home_dir() -> Option<PathBuf> {
     env::var_os("HOME")
@@ -102,15 +102,15 @@ pub(crate) fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
 }
 
 fn enrich_entry(mut entry: DesktopEntry, path: &Path) -> DesktopEntry {
-    entry.source = source_for_path(path);
-    entry.kind = kind_for(path, entry.exec.as_deref(), &entry.source);
+    entry.source = Source::from_path(path);
+    entry.kind = kind_for(path, entry.exec.as_deref(), entry.source);
 
     entry
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CachedPackage {
-    source: String,
+    source: Source,
     modified: SystemTime,
     package: String,
 }
@@ -128,11 +128,11 @@ fn modified_time(path: &Path) -> Option<SystemTime> {
 }
 
 fn resolve_packages_cached_with<F>(
-    items: &[(PathBuf, String)],
+    items: &[(PathBuf, Source)],
     mut resolve: F,
 ) -> HashMap<PathBuf, String>
 where
-    F: FnMut(&[(PathBuf, String)]) -> HashMap<PathBuf, String>,
+    F: FnMut(&[(PathBuf, Source)]) -> HashMap<PathBuf, String>,
 {
     let mut missing = Vec::new();
     let mut resolved = HashMap::new();
@@ -151,10 +151,10 @@ where
             };
 
             match cache.get(path) {
-                Some(cached) if &cached.source == source && cached.modified == modified => {
+                Some(cached) if cached.source == *source && cached.modified == modified => {
                     resolved.insert(path.clone(), cached.package.clone());
                 }
-                _ => missing.push((path.clone(), source.clone(), modified)),
+                _ => missing.push((path.clone(), *source, modified)),
             }
         }
     }
@@ -166,7 +166,7 @@ where
     let queried = resolve(
         &missing
             .iter()
-            .map(|(path, source, _)| (path.clone(), source.clone()))
+            .map(|(path, source, _)| (path.clone(), *source))
             .collect::<Vec<_>>(),
     );
     let mut cache = package_cache()
@@ -198,7 +198,7 @@ where
         cache.insert(
             path.clone(),
             CachedPackage {
-                source: source.clone(),
+                source: *source,
                 modified: after,
                 package: package.clone(),
             },
@@ -208,14 +208,14 @@ where
     resolved
 }
 
-fn resolve_packages_cached(items: &[(PathBuf, String)]) -> HashMap<PathBuf, String> {
+fn resolve_packages_cached(items: &[(PathBuf, Source)]) -> HashMap<PathBuf, String> {
     resolve_packages_cached_with(items, resolve_packages)
 }
 
 fn finalize_entries(mut entries: Vec<DesktopEntry>) -> Vec<DesktopEntry> {
     let items: Vec<_> = entries
         .iter()
-        .map(|entry| (entry.path.clone(), entry.source.clone()))
+        .map(|entry| (entry.path.clone(), entry.source))
         .collect();
     let packages = resolve_packages_cached(&items);
 
@@ -277,6 +277,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::resolve_packages_cached_with;
+    use crate::desktop::source::{PackageManager, Source};
 
     fn temp_dir() -> PathBuf {
         let nanos = SystemTime::now()
@@ -297,7 +298,7 @@ mod tests {
         fs::write(&path, "[Desktop Entry]\nType=Application\nExec=true\n").unwrap();
         let calls = std::rc::Rc::new(std::cell::Cell::new(0));
         let counter = calls.clone();
-        let mut resolve = move |items: &[(PathBuf, String)]| {
+        let mut resolve = move |items: &[(PathBuf, Source)]| {
             counter.set(counter.get() + 1);
             let mut map = HashMap::new();
 
@@ -308,7 +309,7 @@ mod tests {
             map
         };
 
-        let items = vec![(path.clone(), "pacman".to_string())];
+        let items = vec![(path.clone(), Source::Package(PackageManager::Pacman))];
         let first = resolve_packages_cached_with(&items, &mut resolve);
         let second = resolve_packages_cached_with(&items, &mut resolve);
 
@@ -316,7 +317,7 @@ mod tests {
         assert_eq!(first.get(Path::new(&path)), Some(&"demo-pkg".to_string()));
         assert_eq!(second, first);
 
-        let other_source = vec![(path.clone(), "flatpak".to_string())];
+        let other_source = vec![(path.clone(), Source::Package(PackageManager::Flatpak))];
         resolve_packages_cached_with(&other_source, &mut resolve);
 
         assert_eq!(calls.get(), 2);
@@ -329,10 +330,10 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("demo.desktop");
         fs::write(&path, "[Desktop Entry]\nType=Application\nExec=true\n").unwrap();
-        let items = vec![(path.clone(), "apt".to_string())];
+        let items = vec![(path.clone(), Source::Package(PackageManager::Apt))];
         let calls = std::rc::Rc::new(std::cell::Cell::new(0));
         let counter = calls.clone();
-        let mut resolve = move |items: &[(PathBuf, String)]| {
+        let mut resolve = move |items: &[(PathBuf, Source)]| {
             counter.set(counter.get() + 1);
 
             if counter.get() == 1 {
@@ -360,10 +361,10 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("demo.desktop");
         fs::write(&path, "[Desktop Entry]\nType=Application\nExec=true\n").unwrap();
-        let items = vec![(path.clone(), "apt".to_string())];
+        let items = vec![(path.clone(), Source::Package(PackageManager::Apt))];
         let calls = std::rc::Rc::new(std::cell::Cell::new(0));
         let counter = calls.clone();
-        let mut resolve = move |items: &[(PathBuf, String)]| {
+        let mut resolve = move |items: &[(PathBuf, Source)]| {
             counter.set(counter.get() + 1);
 
             items

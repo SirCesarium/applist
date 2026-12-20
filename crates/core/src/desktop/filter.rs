@@ -565,7 +565,7 @@ mod tests {
             icon: None,
             exec: None,
             try_exec: None,
-            source: source.to_string(),
+            source: source.parse::<crate::desktop::source::Source>().unwrap(),
             package_name: None,
             kind: kind.to_string(),
             overrides: Vec::new(),

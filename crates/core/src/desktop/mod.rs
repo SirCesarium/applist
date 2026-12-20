@@ -40,7 +40,7 @@ pub use overrides::{
 pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;
 pub use registry::{AppRegistry, LookupError, RegistryWatcher};
-pub use source::source_for_path;
+pub use source::{PackageManager, Source, source_for_path};
 pub use uninstall::{
     CommandRunner, ElevatedCommand, ElevationKind, ElevationPolicy, ExecutionReport, ProcessStatus,
     SystemRunner, UninstallError, UninstallPlan, execute_uninstall, execute_uninstall_with,

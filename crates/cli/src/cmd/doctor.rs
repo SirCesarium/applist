@@ -101,7 +101,7 @@ impl Doctor {
             .filter(|app| {
                 self.source
                     .as_deref()
-                    .is_none_or(|want| app.source.eq_ignore_ascii_case(want))
+                    .is_none_or(|want| app.source.as_str().eq_ignore_ascii_case(want))
             })
             .collect();
         let desktops = current_desktops();

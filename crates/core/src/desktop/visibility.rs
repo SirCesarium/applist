@@ -581,7 +581,7 @@ mod tests {
             icon: None,
             exec: None,
             try_exec: None,
-            source: "local".to_string(),
+            source: crate::desktop::source::Source::Local,
             package_name: None,
             kind: "local".to_string(),
             overrides: systems,

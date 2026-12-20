@@ -62,7 +62,7 @@ impl List {
                 .unwrap_or(0);
             let source_width = apps
                 .iter()
-                .map(|app| app.source.chars().count())
+                .map(|app| app.source.as_str().chars().count())
                 .max()
                 .unwrap_or(0);
             let kind_width = apps

@@ -2,6 +2,8 @@ use std::path::Path;
 
 use freedesktop_desktop_entry::DesktopEntry as FreedesktopEntry;
 
+use super::source::{PackageManager, Source};
+
 pub(crate) fn exec_program(exec: &str) -> Option<String> {
     let mut entry = FreedesktopEntry::from_appid(String::new());
     entry.add_desktop_entry("Exec".to_string(), exec.to_string());
@@ -17,15 +19,15 @@ pub(crate) fn exec_program(exec: &str) -> Option<String> {
 }
 
 /// Classifies how the application behind a .desktop entry is executed.
-pub fn kind_for(path: &Path, exec: Option<&str>, source: &str) -> String {
+pub fn kind_for(path: &Path, exec: Option<&str>, source: Source) -> String {
     let program = exec.and_then(exec_program);
     let lower = program.as_deref().unwrap_or_default().to_lowercase();
 
-    if source == "flatpak" || lower.contains("flatpak") {
+    if source == Source::Package(PackageManager::Flatpak) || lower.contains("flatpak") {
         return "flatpak".to_string();
     }
 
-    if source == "snap" || lower.contains("snap") {
+    if source == Source::Package(PackageManager::Snap) || lower.contains("snap") {
         return "snap".to_string();
     }
 
@@ -33,7 +35,7 @@ pub fn kind_for(path: &Path, exec: Option<&str>, source: &str) -> String {
         return "appimage".to_string();
     }
 
-    if source == "nix" || lower.starts_with("/nix/store") {
+    if source == Source::Package(PackageManager::Nix) || lower.starts_with("/nix/store") {
         return "nix".to_string();
     }
 
@@ -44,9 +46,48 @@ pub fn kind_for(path: &Path, exec: Option<&str>, source: &str) -> String {
         return "wine".to_string();
     }
 
-    if source == "local" {
+    if source == Source::Local {
         return "local".to_string();
     }
 
     "native".to_string()
+}
+
+/// Humanizes a free-form identifier for display.
+pub fn humanize(value: &str) -> String {
+    let cleaned = value.trim().replace(['-', '_'], " ");
+    let mut chars = cleaned.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+
+    first.to_uppercase().chain(chars).collect()
+}
+
+/// Short display label for an application kind.
+pub fn kind_label(kind: &str) -> String {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "native" => "Native".to_string(),
+        "flatpak" => "Flatpak".to_string(),
+        "appimage" => "AppImage".to_string(),
+        "snap" => "Snap".to_string(),
+        "wine" => "Wine".to_string(),
+        "local" => "Local".to_string(),
+        "nix" => "Nix".to_string(),
+        other => humanize(other),
+    }
+}
+
+/// Longer description of an application kind for detail views.
+pub fn kind_description(kind: &str) -> String {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "native" => "System application".to_string(),
+        "flatpak" => "Flatpak application".to_string(),
+        "appimage" => "AppImage bundle".to_string(),
+        "snap" => "Snap application".to_string(),
+        "wine" => "Windows app (Wine)".to_string(),
+        "local" => "Local desktop entry".to_string(),
+        "nix" => "Nix package".to_string(),
+        other => humanize(other),
+    }
 }
