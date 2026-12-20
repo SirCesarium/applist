@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -6,9 +7,11 @@ use serde::Serialize;
 use super::discovery::search_dirs;
 use super::entry::DesktopEntry;
 use super::icon::resolve_raster_icon;
-use super::launch::{LaunchError, plan_launch};
+use super::launch::{LaunchError, plan_launch, plan_launch_from_content};
 use super::menu::{MenuHide, menu_hide_reason};
-use super::overrides::{OverrideError, OverrideKind, list_overrides_in, remove_override};
+use super::overrides::{
+    AppOverride, OverrideError, OverrideKind, list_overrides, list_overrides_in, remove_override,
+};
 use super::edit::{APPLIST_KEY, entry_key};
 use super::visibility::local_apps_dir;
 
@@ -112,8 +115,16 @@ fn launch_issue(error: LaunchError) -> Issue {
 
 /// Inspects a single entry against the current desktop rules and launch/icon checks.
 pub fn diagnose_app(entry: &DesktopEntry, desktops: &[String]) -> AppDiagnosis {
+    AppDiagnosis {
+        app: entry.clone(),
+        issues: diagnose_issues(entry, desktops),
+    }
+}
+
+pub(crate) fn diagnose_issues(entry: &DesktopEntry, desktops: &[String]) -> Vec<Issue> {
     let mut issues = Vec::new();
     let menu_hide = menu_hide_reason(entry, desktops);
+    let content = fs::read_to_string(&entry.path).ok();
 
     if let Some(reason) = menu_hide {
         let hidden_issue = match reason {
@@ -146,7 +157,12 @@ pub fn diagnose_app(entry: &DesktopEntry, desktops: &[String]) -> AppDiagnosis {
         }
     }
 
-    if let Err(error) = plan_launch(entry) {
+    let launch_result = match content.as_deref() {
+        Some(content) => plan_launch_from_content(entry, content),
+        None => plan_launch(entry),
+    };
+
+    if let Err(error) = launch_result {
         issues.push(launch_issue(error));
     }
 
@@ -166,9 +182,9 @@ pub fn diagnose_app(entry: &DesktopEntry, desktops: &[String]) -> AppDiagnosis {
         }
     }
 
-    let applist_mode = fs::read_to_string(&entry.path)
-        .ok()
-        .and_then(|content| entry_key(&content, APPLIST_KEY));
+    let applist_mode = content
+        .as_deref()
+        .and_then(|content| entry_key(content, APPLIST_KEY));
 
     if let Some(mode) = &applist_mode {
         issues.push(issue(
@@ -192,51 +208,53 @@ pub fn diagnose_app(entry: &DesktopEntry, desktops: &[String]) -> AppDiagnosis {
         ));
     }
 
-    AppDiagnosis {
-        app: entry.clone(),
-        issues,
-    }
+    issues
 }
 
 /// Builds the full doctor report for the given applications and desktops.
 pub fn doctor_report(apps: &[DesktopEntry], desktops: &[String]) -> DoctorReport {
+    let overrides = list_overrides();
     let diagnoses: Vec<AppDiagnosis> = apps
         .iter()
         .map(|entry| diagnose_app(entry, desktops))
         .filter(|diagnosis| !diagnosis.issues.is_empty())
         .collect();
-    let orphan_overrides = local_apps_dir()
-        .map(|apps_dir| find_orphan_overrides_in(&apps_dir, &search_dirs()))
-        .unwrap_or_default();
 
     DoctorReport {
         desktops: desktops.to_vec(),
         diagnoses,
-        orphan_overrides,
+        orphan_overrides: orphan_overrides_from(&overrides),
     }
 }
 
-fn find_orphan_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<OrphanOverride> {
-    list_overrides_in(apps_dir, dirs)
-        .into_iter()
+fn orphan_overrides_from(overrides: &[AppOverride]) -> Vec<OrphanOverride> {
+    overrides
+        .iter()
         .filter(|over| over.kind == OverrideKind::Generated && over.shadows.is_none())
         .map(|over| OrphanOverride {
-            id: over.id,
-            path: over.path,
+            id: over.id.clone(),
+            path: over.path.clone(),
             fix: FixKind::RemoveOrphanOverride,
         })
         .collect()
 }
 
+#[cfg(test)]
+fn find_orphan_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<OrphanOverride> {
+    orphan_overrides_from(&list_overrides_in(apps_dir, dirs))
+}
+
 fn apply_fixes_in(report: &DoctorReport, apps_dir: &Path, dirs: &[PathBuf]) -> Vec<FixOutcome> {
     let overrides = list_overrides_in(apps_dir, dirs);
+    let by_path: HashMap<&Path, &AppOverride> = overrides
+        .iter()
+        .filter(|over| over.kind == OverrideKind::Generated)
+        .map(|over| (over.path.as_path(), over))
+        .collect();
     let mut outcomes = Vec::new();
 
     for orphan in &report.orphan_overrides {
-        let Some(over) = overrides
-            .iter()
-            .find(|over| over.path == orphan.path && over.kind == OverrideKind::Generated)
-        else {
+        let Some(over) = by_path.get(orphan.path.as_path()) else {
             continue;
         };
 

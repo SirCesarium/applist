@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::Path;
 
 use freedesktop_desktop_entry::{DesktopEntry as FreedesktopEntry, get_languages_from_env};
@@ -15,9 +16,9 @@ fn split_list(values: Option<Vec<&str>>) -> Vec<String> {
         .collect()
 }
 
-/// Parses a .desktop file into the applist entry model.
-pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
-    let entry = FreedesktopEntry::from_path(path, None::<&[String]>).ok()?;
+/// Parses a .desktop file from text that was already read from disk.
+pub fn parse_desktop_entry_content(path: &Path, content: &str) -> Option<DesktopEntry> {
+    let entry = FreedesktopEntry::from_str(path, content, None::<&[String]>).ok()?;
 
     if entry.type_() != Some("Application") {
         return None;
@@ -42,4 +43,11 @@ pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
         kind: String::new(),
         overrides: Vec::new(),
     })
+}
+
+/// Parses a .desktop file into the applist entry model.
+pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
+    let content = fs::read_to_string(path).ok()?;
+
+    parse_desktop_entry_content(path, &content)
 }

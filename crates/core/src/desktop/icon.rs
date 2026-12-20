@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use freedesktop_icons::{default_theme_gtk, lookup};
 use image::ImageReader;
@@ -43,10 +43,62 @@ fn lookup_by_size(icon: &str, theme: &str, raster_only: bool) -> Option<PathBuf>
 /// Resolves an Icon value from a .desktop file to an image file on disk.
 pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
     let icon = icon.trim();
+
     if icon.is_empty() {
         return None;
     }
 
+    resolve_icon_cached(icon, false)
+}
+
+/// Like [`resolve_icon`], but prefers a raster image when one exists.
+pub fn resolve_raster_icon(icon: &str) -> Option<PathBuf> {
+    let icon = icon.trim();
+
+    if icon.is_empty() {
+        return None;
+    }
+
+    resolve_icon_cached(icon, true)
+}
+
+fn icon_cache() -> &'static Mutex<HashMap<(String, bool), Option<PathBuf>>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, bool), Option<PathBuf>>>> = OnceLock::new();
+
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn resolve_icon_cached(icon: &str, raster_only: bool) -> Option<PathBuf> {
+    let key = (icon.to_string(), raster_only);
+
+    {
+        let cache = icon_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if let Some(cached) = cache.get(&key) {
+            return cached.clone();
+        }
+    }
+
+    let resolved = if raster_only {
+        resolve_raster_icon_uncached(icon)
+    } else {
+        resolve_icon_uncached(icon)
+    };
+
+    {
+        let mut cache = icon_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        cache.insert(key, resolved.clone());
+    }
+
+    resolved
+}
+
+fn resolve_icon_uncached(icon: &str) -> Option<PathBuf> {
     let direct = Path::new(icon);
     if direct.is_absolute() {
         return direct.is_file().then(|| direct.to_path_buf());
@@ -57,15 +109,13 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
     lookup_by_size(icon, &theme, false).or_else(|| lookup(icon).with_cache().find())
 }
 
-/// Like [`resolve_icon`], but prefers a raster image when one exists.
-pub fn resolve_raster_icon(icon: &str) -> Option<PathBuf> {
-    let resolved = resolve_icon(icon)?;
+fn resolve_raster_icon_uncached(icon: &str) -> Option<PathBuf> {
+    let resolved = resolve_icon_uncached(icon)?;
 
     if is_raster_image(&resolved) {
         return Some(resolved);
     }
 
-    let icon = icon.trim();
     if Path::new(icon).is_absolute() {
         return Some(resolved);
     }

@@ -13,7 +13,7 @@ use xdg::BaseDirectories;
 use super::entry::DesktopEntry;
 use super::kind::kind_for;
 use super::package::resolve_packages;
-use super::parser::parse_desktop_entry;
+use super::parser::parse_desktop_entry_content;
 use super::source::Source;
 
 pub(super) fn home_dir() -> Option<PathBuf> {
@@ -71,27 +71,23 @@ pub fn search_dirs() -> Vec<PathBuf> {
 
 const XWAYLAND_SHIM_MARKER: &str = "X-XWAYLAND-ICON-SHIM=1";
 
-fn is_xwayland_shim(path: &Path) -> bool {
-    if path
-        .file_name()
+fn is_xwayland_shim_name(path: &Path) -> bool {
+    path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.starts_with("xwayland-icon-shim-"))
-    {
-        return true;
-    }
+}
 
-    fs::read_to_string(path).is_ok_and(|content| {
-        content
-            .lines()
-            .any(|line| line.trim() == XWAYLAND_SHIM_MARKER)
-    })
+fn is_xwayland_shim_content(content: &str) -> bool {
+    content
+        .lines()
+        .any(|line| line.trim() == XWAYLAND_SHIM_MARKER)
 }
 
 pub(crate) fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
     let prefix = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 
     Iter::new(iter::once(dir.to_path_buf()))
-        .filter(|path| !is_xwayland_shim(path))
+        .filter(|path| !is_xwayland_shim_name(path))
         .filter_map(|path| {
             let rel = path.strip_prefix(&prefix).ok()?;
             let id = rel.to_string_lossy().replace('/', "-");
@@ -99,6 +95,82 @@ pub(crate) fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
             Some((id, path))
         })
         .collect()
+}
+
+#[derive(Debug, Clone)]
+enum CachedFile {
+    Shim,
+    Invalid,
+    Entry(DesktopEntry),
+}
+
+#[derive(Debug, Clone)]
+struct CachedParse {
+    modified: Option<SystemTime>,
+    len: u64,
+    file: CachedFile,
+}
+
+fn parse_cache() -> &'static Mutex<HashMap<PathBuf, CachedParse>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedParse>>> = OnceLock::new();
+
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_stamp(path: &Path) -> Option<(Option<SystemTime>, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+
+    Some((metadata.modified().ok(), metadata.len()))
+}
+
+/// Reads and parses a desktop file once per modification time and size.
+fn cached_entry(path: &Path) -> CachedFile {
+    let Some((modified, len)) = file_stamp(path) else {
+        return CachedFile::Invalid;
+    };
+
+    {
+        let cache = parse_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if let Some(cached) = cache.get(path)
+            && cached.modified == modified
+            && cached.len == len
+        {
+            return cached.file.clone();
+        }
+    }
+
+    let Ok(content) = fs::read_to_string(path) else {
+        return CachedFile::Invalid;
+    };
+
+    let file = if is_xwayland_shim_content(&content) {
+        CachedFile::Shim
+    } else {
+        match parse_desktop_entry_content(path, &content) {
+            Some(entry) => CachedFile::Entry(enrich_entry(entry, path)),
+            None => CachedFile::Invalid,
+        }
+    };
+
+    {
+        let mut cache = parse_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        cache.insert(
+            path.to_path_buf(),
+            CachedParse {
+                modified,
+                len,
+                file: file.clone(),
+            },
+        );
+    }
+
+    file
 }
 
 fn enrich_entry(mut entry: DesktopEntry, path: &Path) -> DesktopEntry {
@@ -233,6 +305,12 @@ pub fn applications() -> Vec<DesktopEntry> {
 
     for dir in search_dirs() {
         for (id, path) in files_with_ids(&dir) {
+            let file = cached_entry(&path);
+
+            if matches!(file, CachedFile::Shim) {
+                continue;
+            }
+
             if let Some(existing) = seen_ids.get(&id) {
                 // A higher-priority entry masks lower-priority files with the same ID.
                 if let Some(index) = existing {
@@ -242,12 +320,13 @@ pub fn applications() -> Vec<DesktopEntry> {
                 continue;
             }
 
-            let index = parse_desktop_entry(&path)
-                .map(|entry| enrich_entry(entry, &path))
-                .map(|entry| {
+            let index = match file {
+                CachedFile::Entry(entry) => {
                     apps.push(entry);
-                    apps.len() - 1
-                });
+                    Some(apps.len() - 1)
+                }
+                _ => None,
+            };
 
             seen_ids.insert(id, index);
         }
@@ -259,10 +338,9 @@ pub fn applications() -> Vec<DesktopEntry> {
 pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
     let apps = files_with_ids(dir)
         .into_iter()
-        .filter_map(|(_, path)| {
-            let entry = parse_desktop_entry(&path)?;
-
-            Some(enrich_entry(entry, &path))
+        .filter_map(|(_, path)| match cached_entry(&path) {
+            CachedFile::Entry(entry) => Some(entry),
+            _ => None,
         })
         .collect();
 

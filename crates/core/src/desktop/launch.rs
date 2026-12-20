@@ -2,6 +2,7 @@ use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use freedesktop_desktop_entry::{
     DecodeError, DesktopEntry as FreedesktopEntry, ExecError, get_languages_from_env,
@@ -121,6 +122,7 @@ impl LaunchRunner for SystemLaunchRunner {
     }
 }
 
+
 /// Expands the `%i` field code to `--icon <icon>` as required by the desktop spec.
 fn expand_icon_field(exec: &str) -> String {
     let chars: Vec<char> = exec.chars().collect();
@@ -171,18 +173,34 @@ fn expand_icon_field(exec: &str) -> String {
     output
 }
 
-fn parse_desktop(entry: &DesktopEntry) -> Result<FreedesktopEntry, LaunchError> {
-    let locales = get_languages_from_env();
+fn locales() -> &'static [String] {
+    static LOCALES: OnceLock<Vec<String>> = OnceLock::new();
 
-    FreedesktopEntry::from_path(&entry.path, Some(&locales)).map_err(|source| LaunchError::Parse {
+    LOCALES.get_or_init(get_languages_from_env)
+}
+
+fn parse_desktop(entry: &DesktopEntry) -> Result<FreedesktopEntry, LaunchError> {
+    FreedesktopEntry::from_path(&entry.path, Some(locales())).map_err(|source| LaunchError::Parse {
         path: entry.path.clone(),
         source,
     })
 }
 
+fn parse_desktop_content(
+    entry: &DesktopEntry,
+    content: &str,
+) -> Result<FreedesktopEntry, LaunchError> {
+    FreedesktopEntry::from_str(&entry.path, content, Some(locales())).map_err(|source| {
+        LaunchError::Parse {
+            path: entry.path.clone(),
+            source,
+        }
+    })
+}
+
 /// Lists the desktop actions declared by an entry.
 pub fn launch_actions(entry: &DesktopEntry) -> Result<Vec<LaunchAction>, LaunchError> {
-    let locales = get_languages_from_env();
+    let locales = locales();
     let desktop = parse_desktop(entry)?;
     let actions = desktop.actions().unwrap_or_default();
     let mut result = Vec::new();
@@ -193,7 +211,7 @@ pub fn launch_actions(entry: &DesktopEntry) -> Result<Vec<LaunchAction>, LaunchE
         }
 
         let name = desktop
-            .action_name(action, &locales)
+            .action_name(action, locales)
             .map(|name| name.into_owned());
 
         result.push(LaunchAction {
@@ -233,8 +251,27 @@ pub fn plan_launch_with(
     entry: &DesktopEntry,
     request: &LaunchRequest,
 ) -> Result<LaunchPlan, LaunchError> {
-    let locales = get_languages_from_env();
-    let mut desktop = parse_desktop(entry)?;
+    let desktop = parse_desktop(entry)?;
+
+    plan_launch_from_desktop(entry, request, desktop)
+}
+
+/// Validates a launch plan from a desktop file whose text is already in memory.
+pub(crate) fn plan_launch_from_content(
+    entry: &DesktopEntry,
+    content: &str,
+) -> Result<LaunchPlan, LaunchError> {
+    let desktop = parse_desktop_content(entry, content)?;
+
+    plan_launch_from_desktop(entry, &LaunchRequest::default(), desktop)
+}
+
+fn plan_launch_from_desktop(
+    entry: &DesktopEntry,
+    request: &LaunchRequest,
+    mut desktop: FreedesktopEntry,
+) -> Result<LaunchPlan, LaunchError> {
+    let locales = locales();
     let uris: Vec<&str> = request.uris.iter().map(String::as_str).collect();
 
     let (program, args) = if let Some(action) = &request.action {
@@ -248,7 +285,7 @@ pub fn plan_launch_with(
         }
 
         let args = desktop
-            .parse_exec_action_with_uris(action, &uris, &locales)
+            .parse_exec_action_with_uris(action, &uris, locales)
             .map_err(|source| LaunchError::InvalidExec {
                 id: entry.id.clone(),
                 source,
@@ -271,7 +308,7 @@ pub fn plan_launch_with(
         }
 
         let args = desktop
-            .parse_exec_with_uris(&uris, &locales)
+            .parse_exec_with_uris(&uris, locales)
             .map_err(|source| LaunchError::InvalidExec {
                 id: entry.id.clone(),
                 source,

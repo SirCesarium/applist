@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -70,20 +70,22 @@ fn normalize_id(id: &str) -> &str {
     id.strip_suffix(".desktop").unwrap_or(id)
 }
 
-fn find_shadow(id: &str, apps_dir: &Path, dirs: &[PathBuf]) -> Option<PathBuf> {
+fn collect_shadows(apps_dir: &Path, dirs: &[PathBuf]) -> HashMap<String, PathBuf> {
+    let mut shadows = HashMap::new();
+
     for dir in dirs {
         if same_dir(dir, apps_dir) {
             continue;
         }
 
         for (file_id, path) in files_with_ids(dir) {
-            if normalize_id(&file_id) == id {
-                return Some(path);
-            }
+            shadows
+                .entry(normalize_id(&file_id).to_string())
+                .or_insert(path);
         }
     }
 
-    None
+    shadows
 }
 
 /// Lists applist-managed overrides in `apps_dir`, resolving shadows from `dirs`.
@@ -92,6 +94,7 @@ pub fn list_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<AppOverride> 
         return Vec::new();
     }
 
+    let shadows = collect_shadows(apps_dir, dirs);
     let mut overrides = Vec::new();
 
     for (raw_id, path) in files_with_ids(apps_dir) {
@@ -110,7 +113,7 @@ pub fn list_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<AppOverride> 
             OverrideKind::InPlace
         };
         let shadows = if generated {
-            find_shadow(&id, apps_dir, dirs)
+            shadows.get(&id).cloned()
         } else {
             None
         };

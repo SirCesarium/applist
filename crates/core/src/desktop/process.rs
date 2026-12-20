@@ -1,8 +1,11 @@
+use std::collections::HashMap;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 
 pub(crate) fn command_output(program: &str, args: &[&str]) -> io::Result<std::process::Output> {
     Command::new(program).args(args).env("LC_ALL", "C").output()
@@ -62,13 +65,51 @@ fn find_in_path(program: &str) -> Option<PathBuf> {
         .find(|candidate| is_executable_file(candidate))
 }
 
-pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
+#[derive(Debug, Default)]
+struct ProgramCache {
+    path_env: Option<OsString>,
+    entries: HashMap<String, Option<PathBuf>>,
+}
+
+fn program_cache() -> &'static Mutex<ProgramCache> {
+    static CACHE: OnceLock<Mutex<ProgramCache>> = OnceLock::new();
+
+    CACHE.get_or_init(|| Mutex::new(ProgramCache::default()))
+}
+
+fn find_program_uncached(program: &str) -> Option<PathBuf> {
     if program.contains('/') {
         let path = Path::new(program);
         return is_executable_file(path).then(|| path.to_path_buf());
     }
 
     find_in_path(program)
+}
+
+pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
+    if program.trim().is_empty() {
+        return None;
+    }
+
+    let path_env = env::var_os("PATH");
+    let mut cache = program_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if cache.path_env != path_env {
+        cache.entries.clear();
+        cache.path_env = path_env;
+    }
+
+    if let Some(cached) = cache.entries.get(program) {
+        return cached.clone();
+    }
+
+    let found = find_program_uncached(program);
+
+    cache.entries.insert(program.to_string(), found.clone());
+
+    found
 }
 
 pub(crate) fn executable_exists(program: &str) -> bool {
