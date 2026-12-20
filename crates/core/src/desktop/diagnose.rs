@@ -88,6 +88,36 @@ pub struct DoctorReport {
     pub orphan_overrides: Vec<OrphanOverride>,
 }
 
+impl DoctorReport {
+    /// Number of error-severity issues across all diagnosed applications.
+    pub fn error_count(&self) -> usize {
+        self.count_severity(IssueSeverity::Error)
+    }
+
+    /// Number of warning-severity issues across all diagnosed applications.
+    pub fn warning_count(&self) -> usize {
+        self.count_severity(IssueSeverity::Warning)
+    }
+
+    /// Total actionable problems: non-informational issues plus orphan overrides.
+    pub fn problem_count(&self) -> usize {
+        self.diagnoses
+            .iter()
+            .flat_map(|diagnosis| diagnosis.issues.iter())
+            .filter(|issue| issue.severity != IssueSeverity::Info)
+            .count()
+            + self.orphan_overrides.len()
+    }
+
+    fn count_severity(&self, severity: IssueSeverity) -> usize {
+        self.diagnoses
+            .iter()
+            .flat_map(|diagnosis| diagnosis.issues.iter())
+            .filter(|issue| issue.severity == severity)
+            .count()
+    }
+}
+
 fn issue(severity: IssueSeverity, code: &'static str, message: impl Into<String>) -> Issue {
     Issue {
         severity,
@@ -111,6 +141,39 @@ fn launch_issue(error: LaunchError) -> Issue {
     };
 
     issue(IssueSeverity::Error, code, error.to_string())
+}
+
+/// Health classification derived from diagnostic findings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Health {
+    #[default]
+    Ok,
+    Warning,
+    Error,
+}
+
+impl Health {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+}
+
+pub(crate) fn health_from_issues(issues: &[Issue]) -> Health {
+    let mut health = Health::Ok;
+
+    for issue in issues {
+        match issue.severity {
+            IssueSeverity::Error => return Health::Error,
+            IssueSeverity::Warning => health = Health::Warning,
+            IssueSeverity::Info => {}
+        }
+    }
+
+    health
 }
 
 /// Inspects a single entry against the current desktop rules and launch/icon checks.
@@ -214,17 +277,39 @@ pub(crate) fn diagnose_issues(entry: &DesktopEntry, desktops: &[String]) -> Vec<
 /// Builds the full doctor report for the given applications and desktops.
 pub fn doctor_report(apps: &[DesktopEntry], desktops: &[String]) -> DoctorReport {
     let overrides = list_overrides();
-    let diagnoses: Vec<AppDiagnosis> = apps
-        .iter()
-        .map(|entry| diagnose_app(entry, desktops))
-        .filter(|diagnosis| !diagnosis.issues.is_empty())
-        .collect();
 
-    DoctorReport {
+    doctor_report_with_health(apps, desktops, &overrides).0
+}
+
+/// Builds the full doctor report and per-application health in one pass.
+pub fn doctor_report_with_health(
+    apps: &[DesktopEntry],
+    desktops: &[String],
+    overrides: &[AppOverride],
+) -> (DoctorReport, Vec<Health>) {
+    let mut diagnoses = Vec::new();
+    let mut health = Vec::with_capacity(apps.len());
+
+    for entry in apps {
+        let issues = diagnose_issues(entry, desktops);
+
+        health.push(health_from_issues(&issues));
+
+        if !issues.is_empty() {
+            diagnoses.push(AppDiagnosis {
+                app: entry.clone(),
+                issues,
+            });
+        }
+    }
+
+    let report = DoctorReport {
         desktops: desktops.to_vec(),
         diagnoses,
-        orphan_overrides: orphan_overrides_from(&overrides),
-    }
+        orphan_overrides: orphan_overrides_from(overrides),
+    };
+
+    (report, health)
 }
 
 fn orphan_overrides_from(overrides: &[AppOverride]) -> Vec<OrphanOverride> {

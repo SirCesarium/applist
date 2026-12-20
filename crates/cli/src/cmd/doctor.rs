@@ -11,6 +11,18 @@ use serde_json::to_string_pretty;
 
 use crate::cmd::find_app;
 
+fn confirm(prompt: &str) -> bool {
+    print!("{prompt} [y/N] ");
+    let _ = io::stdout().flush();
+
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
 #[derive(Args)]
 #[command(after_help = "\
 Examples:
@@ -51,18 +63,6 @@ pub struct Doctor {
     /// Skip confirmation prompt for --fix
     #[arg(short, long, requires = "fix")]
     yes: bool,
-}
-
-fn confirm(prompt: &str) -> bool {
-    print!("{prompt} [y/N] ");
-    let _ = io::stdout().flush();
-
-    let mut answer = String::new();
-    if io::stdin().read_line(&mut answer).is_err() {
-        return false;
-    }
-
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 #[derive(Args)]
@@ -111,18 +111,8 @@ impl Doctor {
             let output = to_string_pretty(&report).expect("serialize doctor report");
             println!("{output}");
         } else {
-            let errors: usize = report
-                .diagnoses
-                .iter()
-                .flat_map(|diagnosis| diagnosis.issues.iter())
-                .filter(|issue| issue.severity == IssueSeverity::Error)
-                .count();
-            let warnings: usize = report
-                .diagnoses
-                .iter()
-                .flat_map(|diagnosis| diagnosis.issues.iter())
-                .filter(|issue| issue.severity == IssueSeverity::Warning)
-                .count();
+            let errors = report.error_count();
+            let warnings = report.warning_count();
             let hidden = apps
                 .iter()
                 .filter(|app| menu_hide_reason(app, &desktops).is_some())
@@ -176,18 +166,8 @@ impl Doctor {
             }
         }
 
-        let has_errors = report.diagnoses.iter().any(|diagnosis| {
-            diagnosis
-                .issues
-                .iter()
-                .any(|issue| issue.severity == IssueSeverity::Error)
-        });
-        let has_warnings = report.diagnoses.iter().any(|diagnosis| {
-            diagnosis
-                .issues
-                .iter()
-                .any(|issue| issue.severity == IssueSeverity::Warning)
-        });
+        let has_errors = report.error_count() > 0;
+        let has_warnings = report.warning_count() > 0;
 
         if self.json {
             return ExitCode::SUCCESS;

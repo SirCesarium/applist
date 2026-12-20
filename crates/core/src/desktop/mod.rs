@@ -19,12 +19,15 @@ pub mod visibility;
 pub mod watch;
 
 pub use diagnose::{
-    AppDiagnosis, DoctorReport, FixKind, FixOutcome, Issue, IssueSeverity, OrphanOverride,
-    apply_fixes, diagnose_app, doctor_report,
+    AppDiagnosis, DoctorReport, FixKind, FixOutcome, Health, Issue, IssueSeverity, OrphanOverride,
+    apply_fixes, diagnose_app, doctor_report, doctor_report_with_health,
 };
 pub use discovery::{applications, applications_in_dir};
 pub use entry::{APP_ID, DesktopEntry};
-pub use filter::{AppFilter, Facet, FacetKind, FacetOption, FilterResult, MenuStatus, filter_apps};
+pub use filter::{
+    AppFilter, Facet, FacetKind, FacetOption, FilterIndex, FilterResult, MenuStatus, filter_apps,
+    filter_apps_with_health,
+};
 pub use icon::{
     IconCache, IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon,
     resolve_raster_icon,

@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{AppFilter, FacetKind, FacetOption, FilterResult, MenuStatus, filter_apps};
+use super::{
+    AppFilter, FacetKind, FacetOption, FilterIndex, FilterResult, Health, MenuStatus, filter_apps,
+};
 use crate::desktop::DesktopEntry;
 
 fn entry(id: &str, name: &str, source: &str, kind: &str) -> DesktopEntry {
@@ -23,7 +25,7 @@ fn entry(id: &str, name: &str, source: &str, kind: &str) -> DesktopEntry {
         icon: None,
         exec: None,
         try_exec: None,
-        source: source.parse::<crate::desktop::source::Source>().unwrap(),
+        source: source.parse().unwrap(),
         package_name: None,
         kind: kind.to_string(),
         overrides: Vec::new(),
@@ -119,18 +121,16 @@ fn combines_facets_with_or_within_and_and_across() {
         ["org.gimp.GIMP", "org.kde.krita", "org.example.Calculator"]
     );
 
-    // The source facet ignores its own selection but respects kind=flatpak.
+    // Counts ignore all facet selections and stay stable.
     assert_eq!(option_count(&result, FacetKind::Source, "flatpak"), Some(3));
-    assert_eq!(option(&result, FacetKind::Source, "local"), Some((0, true)));
-    assert_eq!(option_count(&result, FacetKind::Source, "apt"), None);
-
-    // The kind facet ignores kind=flatpak and applies the sources selection.
+    assert_eq!(option(&result, FacetKind::Source, "local"), Some((1, true)));
+    assert_eq!(option_count(&result, FacetKind::Source, "apt"), Some(2));
     assert_eq!(option_count(&result, FacetKind::Kind, "flatpak"), Some(3));
-    assert_eq!(option_count(&result, FacetKind::Kind, "native"), Some(1));
+    assert_eq!(option_count(&result, FacetKind::Kind, "native"), Some(3));
 }
 
 #[test]
-fn facet_counts_ignore_own_selection_but_respect_others() {
+fn facet_counts_ignore_selections() {
     let apps = sample();
     let filter = AppFilter::new()
         .with_sources(["flatpak"])
@@ -139,17 +139,13 @@ fn facet_counts_ignore_own_selection_but_respect_others() {
 
     assert_eq!(ids(&result), ["org.gimp.GIMP", "org.kde.krita"]);
 
-    // Source facet ignores the flatpak selection so alternatives keep counts.
-    assert_eq!(option_count(&result, FacetKind::Source, "flatpak"), Some(2));
+    // Counts come from the full base set, regardless of active selections.
+    assert_eq!(option_count(&result, FacetKind::Source, "flatpak"), Some(3));
     assert_eq!(option_count(&result, FacetKind::Source, "apt"), Some(2));
     assert_eq!(option_count(&result, FacetKind::Source, "local"), Some(1));
-
-    // Kind facet respects source=flatpak and status=visible.
-    assert_eq!(option_count(&result, FacetKind::Kind, "flatpak"), Some(2));
-    assert_eq!(option_count(&result, FacetKind::Kind, "native"), None);
-
-    // Status facet respects source=flatpak and shows the hidden flatpak entry.
-    assert_eq!(option_count(&result, FacetKind::Status, "visible"), Some(2));
+    assert_eq!(option_count(&result, FacetKind::Kind, "flatpak"), Some(3));
+    assert_eq!(option_count(&result, FacetKind::Kind, "native"), Some(3));
+    assert_eq!(option_count(&result, FacetKind::Status, "visible"), Some(5));
     assert_eq!(option_count(&result, FacetKind::Status, "hidden"), Some(1));
 }
 
@@ -337,13 +333,59 @@ fn reports_field_rule_and_health_facets() {
 
     assert_eq!(ids(&filtered), ["rules"]);
 
-    // The NoDisplay facet ignores its own selection but honours the others.
+    // Fixed-option facets keep their counts from the full base set.
     assert_eq!(
         option(&filtered, FacetKind::NoDisplay, "false"),
-        Some((1, true))
+        Some((4, true))
+    );
+    assert_eq!(
+        option(&filtered, FacetKind::NoDisplay, "true"),
+        Some((1, false))
     );
 
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn type_facet_merges_source_and_kind_without_duplicates() {
+    let apps = sample();
+    let result = filter_apps(&apps, &[], &AppFilter::new());
+
+    assert_eq!(option_count(&result, FacetKind::Type, "flatpak"), Some(3));
+    assert_eq!(option_count(&result, FacetKind::Type, "apt"), Some(2));
+    assert_eq!(option_count(&result, FacetKind::Type, "local"), Some(1));
+
+    let values: Vec<&str> = facet(&result, FacetKind::Type)
+        .iter()
+        .map(|option| option.value.as_str())
+        .collect();
+    let labels: Vec<&str> = facet(&result, FacetKind::Type)
+        .iter()
+        .map(|option| option.label.as_str())
+        .collect();
+    assert_eq!(values, ["apt", "flatpak", "local"]);
+    assert_eq!(labels, ["APT", "Flatpak", "Local"]);
+
+    let filter = AppFilter::new().with_facet(FacetKind::Type, ["flatpak"]);
+    let filtered = filter_apps(&apps, &[], &filter);
+    assert_eq!(filtered.apps.len(), 3);
+}
+
+#[test]
+fn type_facet_prefers_appimage_and_wine_formats() {
+    let apps = vec![
+        entry("image", "Image", "local", "appimage"),
+        entry("wine", "Wine", "local", "wine"),
+        entry("flatpak", "Flatpak", "flatpak", "flatpak"),
+        entry("system", "System", "pacman", "native"),
+    ];
+    let result = filter_apps(&apps, &[], &AppFilter::new());
+
+    let values: Vec<&str> = facet(&result, FacetKind::Type)
+        .iter()
+        .map(|option| option.value.as_str())
+        .collect();
+    assert_eq!(values, ["appimage", "flatpak", "pacman", "wine"]);
 }
 
 #[test]
@@ -364,4 +406,61 @@ fn empty_filter_reports_empty_state() {
     assert!(AppFilter::new().is_empty());
     assert!(AppFilter::new().with_query("   ").is_empty());
     assert!(!AppFilter::new().with_kinds(["native"]).is_empty());
+}
+
+#[test]
+fn filter_index_uses_supplied_health_without_diagnostics() {
+    let apps = vec![
+        entry("healthy", "Healthy", "apt", "native"),
+        entry("warning", "Warning", "apt", "native"),
+        entry("broken", "Broken", "apt", "native"),
+    ];
+    let health = [Health::Ok, Health::Warning, Health::Error];
+    let index = FilterIndex::new(&apps, &[], &health);
+
+    let filter = AppFilter::new().with_facet(FacetKind::Health, ["warning"]);
+    let (indices, facets) = index.indices_and_facets(&filter, &[FacetKind::Health]);
+
+    assert_eq!(indices, [1]);
+    assert_eq!(facets[0].options[1].count, 1);
+    assert!(facets[0].options[1].selected);
+}
+
+#[test]
+fn filter_index_handles_thousands_of_entries() {
+    let apps: Vec<DesktopEntry> = (0..3000)
+        .map(|index| {
+            let source = if index % 3 == 0 { "flatpak" } else { "apt" };
+            let kind = if source == "flatpak" {
+                "flatpak"
+            } else {
+                "native"
+            };
+
+            entry(
+                &format!("app{index}"),
+                &format!("Application {index}"),
+                source,
+                kind,
+            )
+        })
+        .collect();
+    let health = vec![Health::Ok; apps.len()];
+    let index = FilterIndex::new(&apps, &[], &health);
+
+    let expected: Vec<usize> = (0..3000).step_by(3).collect();
+
+    for _ in 0..25 {
+        let filter = AppFilter::new().with_facet(FacetKind::Type, ["flatpak"]);
+        let (indices, facets) = index.indices_and_facets(&filter, &[FacetKind::Type]);
+
+        let flatpak = facets[0]
+            .options
+            .iter()
+            .find(|option| option.value == "flatpak")
+            .expect("flatpak option");
+
+        assert_eq!(indices, expected);
+        assert_eq!(flatpak.count, expected.len());
+    }
 }

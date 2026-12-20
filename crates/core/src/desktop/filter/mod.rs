@@ -1,12 +1,18 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
-use super::diagnose::{IssueSeverity, diagnose_app};
+use super::diagnose::{Health, diagnose_issues, health_from_issues};
 use super::entry::DesktopEntry;
-use super::process::executable_exists;
 use super::menu::menu_hide_reason;
 use super::registry::search;
+
+mod facets;
+#[cfg(test)]
+mod tests;
+
+use facets::{EntryFacets, build_facet, is_selected_value};
+pub use facets::{Facet, FacetKind, FacetOption};
 
 /// Whether an application appears in the menu on the current desktops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -33,78 +39,13 @@ impl MenuStatus {
         }
     }
 
-    fn for_entry(entry: &DesktopEntry, desktops: &[String]) -> Self {
+    pub(super) fn for_entry(entry: &DesktopEntry, desktops: &[String]) -> Self {
         if menu_hide_reason(entry, desktops).is_some() {
             Self::Hidden
         } else {
             Self::Visible
         }
     }
-}
-
-/// Dimensions available for faceted filtering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FacetKind {
-    Source,
-    Kind,
-    Status,
-    NoDisplay,
-    Hidden,
-    OnlyShowIn,
-    NotShowIn,
-    TryExec,
-    Overrides,
-    Health,
-}
-
-impl FacetKind {
-    /// Every facet in the order returned by [`filter_apps`].
-    pub const ALL: [Self; 10] = [
-        Self::Source,
-        Self::Kind,
-        Self::Status,
-        Self::NoDisplay,
-        Self::Hidden,
-        Self::OnlyShowIn,
-        Self::NotShowIn,
-        Self::TryExec,
-        Self::Overrides,
-        Self::Health,
-    ];
-
-    /// Human-readable facet title.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Source => "Source",
-            Self::Kind => "Kind",
-            Self::Status => "Status",
-            Self::NoDisplay => "NoDisplay",
-            Self::Hidden => "Hidden",
-            Self::OnlyShowIn => "OnlyShowIn",
-            Self::NotShowIn => "NotShowIn",
-            Self::TryExec => "TryExec",
-            Self::Overrides => "Overrides",
-            Self::Health => "Health",
-        }
-    }
-}
-
-/// One selectable value in a facet along with its count.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FacetOption {
-    pub value: String,
-    pub label: String,
-    pub count: usize,
-    pub selected: bool,
-}
-
-/// All options for one filter dimension.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Facet {
-    pub kind: FacetKind,
-    pub label: &'static str,
-    pub options: Vec<FacetOption>,
 }
 
 /// Filter applied to applications.
@@ -220,327 +161,130 @@ pub struct FilterResult<'a> {
     pub facets: Vec<Facet>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TryExecState {
-    Unset,
-    Present,
-    Missing,
+/// Precomputed facet data for a slice of applications and desktops.
+pub struct FilterIndex<'a> {
+    apps: &'a [DesktopEntry],
+    entries: Vec<EntryFacets<'a>>,
+    by_id: HashMap<&'a str, usize>,
 }
 
-impl TryExecState {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Unset => "unset",
-            Self::Present => "present",
-            Self::Missing => "missing",
-        }
-    }
-}
+impl<'a> FilterIndex<'a> {
+    /// Builds the index using health values aligned with `apps`.
+    ///
+    /// Missing health entries default to [`Health::Ok`].
+    pub fn new(apps: &'a [DesktopEntry], desktops: &[String], health: &[Health]) -> Self {
+        let entries = apps
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                EntryFacets::new(
+                    entry,
+                    desktops,
+                    health.get(index).copied().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let by_id = apps
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.id.as_str(), index))
+            .collect();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Health {
-    Ok,
-    Warning,
-    Error,
-}
-
-impl Health {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::Warning => "warning",
-            Self::Error => "error",
-        }
-    }
-}
-
-struct EntryFacets<'a> {
-    entry: &'a DesktopEntry,
-    source: &'a str,
-    kind: &'a str,
-    status: MenuStatus,
-    try_exec: TryExecState,
-    health: Health,
-    has_only_show_in: bool,
-    has_not_show_in: bool,
-    has_overrides: bool,
-}
-
-impl<'a> EntryFacets<'a> {
-    fn new(entry: &'a DesktopEntry, desktops: &[String]) -> Self {
         Self {
-            entry,
-            source: entry.source.as_str(),
-            kind: entry.kind.as_str(),
-            status: MenuStatus::for_entry(entry, desktops),
-            try_exec: try_exec_state(entry),
-            health: health_for(entry, desktops),
-            has_only_show_in: !entry.only_show_in.is_empty(),
-            has_not_show_in: !entry.not_show_in.is_empty(),
-            has_overrides: !entry.overrides.is_empty(),
+            apps,
+            entries,
+            by_id,
         }
     }
 
-    fn matches(&self, filter: &AppFilter, skip: Option<FacetKind>) -> bool {
-        FacetKind::ALL.iter().all(|&kind| {
-            if skip == Some(kind) {
-                return true;
-            }
+    fn base_indices(&self, filter: &AppFilter) -> Vec<usize> {
+        let query = filter.query.trim();
 
-            let selection = filter.selections(kind);
-
-            selection.is_empty()
-                || selection
-                    .iter()
-                    .any(|wanted| self.matches_value(kind, wanted))
-        })
-    }
-
-    fn matches_value(&self, kind: FacetKind, wanted: &str) -> bool {
-        let wanted = wanted.trim();
-
-        match kind {
-            FacetKind::Source => self.source.eq_ignore_ascii_case(wanted),
-            FacetKind::Kind => self.kind.eq_ignore_ascii_case(wanted),
-            FacetKind::Status => self.status.as_str().eq_ignore_ascii_case(wanted),
-            FacetKind::NoDisplay => bool_str(self.entry.no_display).eq_ignore_ascii_case(wanted),
-            FacetKind::Hidden => bool_str(self.entry.is_hidden).eq_ignore_ascii_case(wanted),
-            FacetKind::OnlyShowIn => {
-                presence_str(self.has_only_show_in).eq_ignore_ascii_case(wanted)
-            }
-            FacetKind::NotShowIn => presence_str(self.has_not_show_in).eq_ignore_ascii_case(wanted),
-            FacetKind::TryExec => self.try_exec.as_str().eq_ignore_ascii_case(wanted),
-            FacetKind::Overrides => presence_str(self.has_overrides).eq_ignore_ascii_case(wanted),
-            FacetKind::Health => self.health.as_str().eq_ignore_ascii_case(wanted),
+        if query.is_empty() {
+            return (0..self.apps.len()).collect();
         }
+
+        search(self.apps, query, usize::MAX)
+            .into_iter()
+            .filter_map(|entry| self.by_id.get(entry.id.as_str()).copied())
+            .collect()
     }
 
-    fn facet_value(&self, kind: FacetKind) -> String {
-        match kind {
-            FacetKind::Source => self.source.to_string(),
-            FacetKind::Kind => self.kind.to_string(),
-            FacetKind::Status => self.status.as_str().to_string(),
-            FacetKind::NoDisplay => bool_str(self.entry.no_display).to_string(),
-            FacetKind::Hidden => bool_str(self.entry.is_hidden).to_string(),
-            FacetKind::OnlyShowIn => presence_str(self.has_only_show_in).to_string(),
-            FacetKind::NotShowIn => presence_str(self.has_not_show_in).to_string(),
-            FacetKind::TryExec => self.try_exec.as_str().to_string(),
-            FacetKind::Overrides => presence_str(self.has_overrides).to_string(),
-            FacetKind::Health => self.health.as_str().to_string(),
-        }
-    }
-}
+    /// Returns matching application indices and the requested facet counts.
+    pub fn indices_and_facets(
+        &self,
+        filter: &AppFilter,
+        kinds: &[FacetKind],
+    ) -> (Vec<usize>, Vec<Facet>) {
+        let base = self.base_indices(filter);
+        let matched: Vec<usize> = base
+            .iter()
+            .copied()
+            .filter(|&index| self.entries[index].matches(filter))
+            .collect();
+        let facets = if kinds.is_empty() {
+            Vec::new()
+        } else {
+            let base_entries: Vec<&EntryFacets<'_>> =
+                base.iter().map(|&index| &self.entries[index]).collect();
 
-const STATUS_VALUES: &[(&str, &str)] = &[("visible", "Visible"), ("hidden", "Hidden")];
-const BOOL_VALUES: &[(&str, &str)] = &[("false", "False"), ("true", "True")];
-const PRESENCE_VALUES: &[(&str, &str)] = &[("none", "None"), ("present", "Present")];
-const TRY_EXEC_VALUES: &[(&str, &str)] = &[
-    ("unset", "Not set"),
-    ("present", "Present"),
-    ("missing", "Missing"),
-];
-const HEALTH_VALUES: &[(&str, &str)] = &[
-    ("ok", "Healthy"),
-    ("warning", "Warning"),
-    ("error", "Error"),
-];
+            kinds
+                .iter()
+                .map(|&kind| build_facet(kind, &base_entries, filter))
+                .collect()
+        };
 
-fn fixed_values(kind: FacetKind) -> Option<&'static [(&'static str, &'static str)]> {
-    match kind {
-        FacetKind::Source | FacetKind::Kind => None,
-        FacetKind::Status => Some(STATUS_VALUES),
-        FacetKind::NoDisplay | FacetKind::Hidden => Some(BOOL_VALUES),
-        FacetKind::OnlyShowIn | FacetKind::NotShowIn | FacetKind::Overrides => {
-            Some(PRESENCE_VALUES)
-        }
-        FacetKind::TryExec => Some(TRY_EXEC_VALUES),
-        FacetKind::Health => Some(HEALTH_VALUES),
-    }
-}
-
-fn bool_str(value: bool) -> &'static str {
-    if value { "true" } else { "false" }
-}
-
-fn presence_str(present: bool) -> &'static str {
-    if present { "present" } else { "none" }
-}
-
-fn try_exec_state(entry: &DesktopEntry) -> TryExecState {
-    let program = entry
-        .try_exec
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-
-    match program {
-        None => TryExecState::Unset,
-        Some(program) if executable_exists(program) => TryExecState::Present,
-        Some(_) => TryExecState::Missing,
-    }
-}
-
-fn health_for(entry: &DesktopEntry, desktops: &[String]) -> Health {
-    let mut warning = false;
-
-    for issue in diagnose_app(entry, desktops).issues {
-        match issue.severity {
-            IssueSeverity::Error => return Health::Error,
-            IssueSeverity::Warning => warning = true,
-            IssueSeverity::Info => {}
-        }
+        (matched, facets)
     }
 
-    if warning { Health::Warning } else { Health::Ok }
-}
+    /// Returns matching application indices only.
+    pub fn matching_indices(&self, filter: &AppFilter) -> Vec<usize> {
+        self.indices_and_facets(filter, &[]).0
+    }
 
-fn is_selected_value(selection: &[String], value: &str) -> bool {
-    selection
-        .iter()
-        .any(|wanted| wanted.trim().eq_ignore_ascii_case(value))
+    /// Returns facet counts for the query in `filter`, ignoring facet selections.
+    pub fn facets(&self, filter: &AppFilter, kinds: &[FacetKind]) -> Vec<Facet> {
+        self.indices_and_facets(filter, kinds).1
+    }
+
+    /// Filters applications and computes every facet.
+    pub fn filter(&self, filter: &AppFilter) -> FilterResult<'a> {
+        self.filter_with_facets(filter, &FacetKind::ALL)
+    }
+
+    /// Filters applications and computes only the requested facets.
+    pub fn filter_with_facets(&self, filter: &AppFilter, kinds: &[FacetKind]) -> FilterResult<'a> {
+        let (indices, facets) = self.indices_and_facets(filter, kinds);
+        let apps = indices.into_iter().map(|index| &self.apps[index]).collect();
+
+        FilterResult { apps, facets }
+    }
 }
 
 /// Filters applications and computes facet counts for the current selection.
 ///
-/// Each facet's counts respect the query and all other facets but ignore its
-/// own selection, so alternative options remain visible while filtering by one
-/// value. Selected values with zero matches and every value of fixed-option
-/// facets are kept with a zero count.
+/// Each facet's counts respect the query but ignore every facet selection, so
+/// counts stay stable while filters are toggled. Selected values with zero
+/// matches and every value of fixed-option facets are kept with a zero count.
 pub fn filter_apps<'a>(
     apps: &'a [DesktopEntry],
     desktops: &[String],
     filter: &AppFilter,
 ) -> FilterResult<'a> {
-    let query = filter.query.trim();
-    let base: Vec<&'a DesktopEntry> = if query.is_empty() {
-        apps.iter().collect()
-    } else {
-        search(apps, query, usize::MAX)
-    };
-
-    let entries: Vec<EntryFacets<'a>> = base
-        .into_iter()
-        .map(|entry| EntryFacets::new(entry, desktops))
-        .collect();
-    let matched = entries
+    let health: Vec<Health> = apps
         .iter()
-        .filter(|item| item.matches(filter, None))
-        .map(|item| item.entry)
-        .collect();
-    let facets = FacetKind::ALL
-        .into_iter()
-        .map(|kind| build_facet(kind, &entries, filter))
+        .map(|entry| health_from_issues(&diagnose_issues(entry, desktops)))
         .collect();
 
-    FilterResult {
-        apps: matched,
-        facets,
-    }
+    FilterIndex::new(apps, desktops, &health).filter(filter)
 }
 
-fn build_facet(kind: FacetKind, entries: &[EntryFacets<'_>], filter: &AppFilter) -> Facet {
-    let selection = filter.selections(kind);
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-
-    for item in entries
-        .iter()
-        .filter(|item| item.matches(filter, Some(kind)))
-    {
-        *counts.entry(item.facet_value(kind)).or_default() += 1;
-    }
-
-    for wanted in selection {
-        let wanted = wanted.trim();
-
-        if wanted.is_empty()
-            || counts
-                .keys()
-                .any(|value| value.eq_ignore_ascii_case(wanted))
-        {
-            continue;
-        }
-
-        counts.insert(wanted.to_string(), 0);
-    }
-
-    let options = match fixed_values(kind) {
-        Some(fixed) => {
-            let mut options: Vec<FacetOption> = fixed
-                .iter()
-                .map(|&(value, label)| FacetOption {
-                    value: value.to_string(),
-                    label: label.to_string(),
-                    count: counts.get(value).copied().unwrap_or(0),
-                    selected: is_selected_value(selection, value),
-                })
-                .collect();
-
-            for (value, count) in &counts {
-                if fixed
-                    .iter()
-                    .any(|(fixed_value, _)| fixed_value.eq_ignore_ascii_case(value))
-                {
-                    continue;
-                }
-
-                options.push(FacetOption {
-                    value: value.clone(),
-                    label: facet_label(value),
-                    count: *count,
-                    selected: is_selected_value(selection, value),
-                });
-            }
-
-            options
-        }
-        None => counts
-            .into_iter()
-            .map(|(value, count)| FacetOption {
-                selected: is_selected_value(selection, &value),
-                label: facet_label(&value),
-                value,
-                count,
-            })
-            .collect(),
-    };
-
-    Facet {
-        kind,
-        label: kind.label(),
-        options,
-    }
+/// Like [`filter_apps`], but reuses precomputed per-application health.
+pub fn filter_apps_with_health<'a>(
+    apps: &'a [DesktopEntry],
+    desktops: &[String],
+    filter: &AppFilter,
+    health: &[Health],
+) -> FilterResult<'a> {
+    FilterIndex::new(apps, desktops, health).filter(filter)
 }
-
-fn facet_label(value: &str) -> String {
-    match value.to_ascii_lowercase().as_str() {
-        "appimage" => "AppImage".to_string(),
-        "flatpak" => "Flatpak".to_string(),
-        "native" => "Native".to_string(),
-        "local" => "Local".to_string(),
-        "nix" => "Nix".to_string(),
-        "snap" => "Snap".to_string(),
-        "wine" => "Wine".to_string(),
-        "apt" => "APT".to_string(),
-        "pacman" => "Pacman".to_string(),
-        "dnf" => "DNF".to_string(),
-        "zypper" => "Zypper".to_string(),
-        "apk" => "APK".to_string(),
-        "xbps" => "XBPS".to_string(),
-        "portage" => "Portage".to_string(),
-        "system" => "System".to_string(),
-        "unknown" => "Unknown".to_string(),
-        _ => capitalize(value),
-    }
-}
-
-fn capitalize(value: &str) -> String {
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return String::new();
-    };
-
-    first.to_uppercase().chain(chars).collect()
-}
-
-#[cfg(test)]
-mod tests;
