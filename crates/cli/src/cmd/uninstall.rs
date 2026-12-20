@@ -1,5 +1,4 @@
 use std::env;
-use std::io::{self, Write};
 use std::process::ExitCode;
 
 use applist_core::desktop::{
@@ -9,7 +8,7 @@ use applist_core::desktop::{
 use clap::Args;
 use console::style;
 
-use crate::cmd::find_app;
+use crate::cmd::{confirm, find_app};
 
 #[derive(Args)]
 pub struct Uninstall {
@@ -33,18 +32,6 @@ fn has_graphical_session() -> bool {
     ["WAYLAND_DISPLAY", "DISPLAY"]
         .iter()
         .any(|key| env::var_os(key).is_some_and(|value| !value.is_empty()))
-}
-
-fn confirm(prompt: &str) -> bool {
-    print!("{prompt} [y/N] ");
-    let _ = io::stdout().flush();
-
-    let mut answer = String::new();
-    if io::stdin().read_line(&mut answer).is_err() {
-        return false;
-    }
-
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 impl Uninstall {

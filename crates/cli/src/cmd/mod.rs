@@ -58,6 +58,19 @@ impl Commands {
     }
 }
 
+/// Prompts for a yes/no answer on stdin; defaults to no.
+pub fn confirm(prompt: &str) -> bool {
+    print!("{prompt} [y/N] ");
+    let _ = io::stdout().flush();
+
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+
+    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
 /// Typed lookup failure formatted for terminal output at the boundary.
 #[derive(Debug)]
 pub enum FindError {

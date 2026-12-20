@@ -1,4 +1,3 @@
-use std::io::{self, Write};
 use std::process::ExitCode;
 
 use applist_core::desktop::{
@@ -6,6 +5,8 @@ use applist_core::desktop::{
 };
 use clap::{Args, Subcommand};
 use console::style;
+
+use crate::cmd::confirm;
 
 #[derive(Args)]
 #[command(after_help = "\
@@ -58,18 +59,6 @@ struct Remove {
     /// Skip confirmation prompt
     #[arg(short, long)]
     yes: bool,
-}
-
-fn confirm(prompt: &str) -> bool {
-    print!("{prompt} [y/N] ");
-    let _ = io::stdout().flush();
-
-    let mut answer = String::new();
-    if io::stdin().read_line(&mut answer).is_err() {
-        return false;
-    }
-
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 fn print_list(overrides: &[AppOverride]) -> ExitCode {

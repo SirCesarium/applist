@@ -1,4 +1,3 @@
-use std::io::{self, Write};
 use std::process::ExitCode;
 
 use applist_core::desktop::{
@@ -9,19 +8,7 @@ use clap::Args;
 use console::style;
 use serde_json::to_string_pretty;
 
-use crate::cmd::find_app;
-
-fn confirm(prompt: &str) -> bool {
-    print!("{prompt} [y/N] ");
-    let _ = io::stdout().flush();
-
-    let mut answer = String::new();
-    if io::stdin().read_line(&mut answer).is_err() {
-        return false;
-    }
-
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
-}
+use crate::cmd::{confirm, find_app};
 
 #[derive(Args)]
 #[command(after_help = "\
