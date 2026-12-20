@@ -1,0 +1,95 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box applications_root {
+  orientation: vertical;
+  vexpand: true;
+
+  Adw.Clamp {
+    maximum-size: 1120;
+    tightening-threshold: 720;
+    margin-top: 28;
+    margin-start: 18;
+    margin-end: 18;
+
+    child: Gtk.Box {
+      orientation: vertical;
+      spacing: 18;
+
+      Gtk.Box {
+        spacing: 12;
+
+        Gtk.Box {
+          orientation: vertical;
+          spacing: 4;
+          hexpand: true;
+
+          Gtk.Label {
+            label: _("Applications");
+            xalign: 0;
+            css-classes: ["title-1"];
+          }
+
+          Gtk.Label applications_subtitle {
+            label: _("Applications visible in your desktop menu.");
+            xalign: 0;
+            css-classes: ["dim-label"];
+          }
+        }
+
+        Gtk.Box {
+          css-classes: ["linked"];
+          valign: center;
+          halign: end;
+
+          Gtk.ToggleButton applications_filter_toggle {
+            active: true;
+            tooltip-text: _("Disable filters");
+            child: Gtk.Box {
+              spacing: 6;
+              Gtk.Image {
+                icon-name: "funnel-symbolic";
+              }
+              Gtk.Label {
+                label: _("Filter");
+              }
+            };
+          }
+
+          Gtk.ToggleButton applications_filter {
+            tooltip-text: _("Choose filters");
+            child: Gtk.Image {
+              icon-name: "pan-down-symbolic";
+            };
+          }
+        }
+      }
+
+      Gtk.Revealer applications_filter_revealer {
+        transition-type: slide_down;
+        transition-duration: 200;
+        reveal-child: false;
+      }
+    };
+  }
+
+  Gtk.ScrolledWindow {
+    vexpand: true;
+    hscrollbar-policy: never;
+
+    child: Adw.ClampScrollable {
+      maximum-size: 1120;
+      tightening-threshold: 720;
+      margin-top: 18;
+      margin-bottom: 32;
+      margin-start: 18;
+      margin-end: 18;
+
+      child: Gtk.GridView applications_grid {
+        max-columns: 3;
+        min-columns: 1;
+        hexpand: true;
+      };
+    };
+  }
+}

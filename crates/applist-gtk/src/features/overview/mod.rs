@@ -1,0 +1,215 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use applist_core::desktop::{DesktopEntry, DoctorReport, IssueSeverity};
+use gtk::glib::WeakRef;
+use gtk::{Box, Builder, Button, Grid, Image, Label};
+
+use crate::app::Ui;
+use crate::widgets::{OverviewCard, clear_box, clear_grid, issue_row, orphan_row, overview_card};
+
+#[derive(Clone)]
+pub struct OverviewUi {
+    pub grid: WeakRef<Grid>,
+    pub cards: Rc<RefCell<HashMap<String, OverviewCard>>>,
+    pub stat_installed: WeakRef<Label>,
+    pub stat_installed_label: WeakRef<Label>,
+    pub stat_installed_button: WeakRef<Button>,
+    pub stat_hidden: WeakRef<Label>,
+    pub stat_hidden_label: WeakRef<Label>,
+    pub stat_hidden_button: WeakRef<Button>,
+    pub stat_issues: WeakRef<Label>,
+    pub stat_issues_label: WeakRef<Label>,
+    pub problems_box: WeakRef<Box>,
+    pub stat_issues_icon: WeakRef<Image>,
+    pub stat_issues_card: WeakRef<Button>,
+    pub problems_section: WeakRef<Box>,
+}
+
+impl OverviewUi {
+    pub fn from_builder(builder: &Builder) -> Self {
+        let grid: Grid = builder.object("overview_apps").unwrap();
+        let stat_installed: Label = builder.object("stat_installed").unwrap();
+        let stat_installed_label: Label = builder.object("stat_installed_label").unwrap();
+        let stat_installed_button: Button = builder.object("stat_installed_button").unwrap();
+        let stat_hidden: Label = builder.object("stat_hidden").unwrap();
+        let stat_hidden_label: Label = builder.object("stat_hidden_label").unwrap();
+        let stat_hidden_button: Button = builder.object("stat_hidden_button").unwrap();
+        let stat_issues: Label = builder.object("stat_issues").unwrap();
+        let stat_issues_label: Label = builder.object("stat_issues_label").unwrap();
+        let problems_box: Box = builder.object("problems_box").unwrap();
+        let stat_issues_icon: Image = builder.object("stat_issues_icon").unwrap();
+        let stat_issues_card: Button = builder.object("stat_issues_card").unwrap();
+        let problems_section: Box = builder.object("problems_section").unwrap();
+
+        Self {
+            grid: grid.downgrade(),
+            cards: Rc::new(RefCell::new(HashMap::new())),
+            stat_installed: stat_installed.downgrade(),
+            stat_installed_label: stat_installed_label.downgrade(),
+            stat_installed_button: stat_installed_button.downgrade(),
+            stat_hidden: stat_hidden.downgrade(),
+            stat_hidden_label: stat_hidden_label.downgrade(),
+            stat_hidden_button: stat_hidden_button.downgrade(),
+            stat_issues: stat_issues.downgrade(),
+            stat_issues_label: stat_issues_label.downgrade(),
+            problems_box: problems_box.downgrade(),
+            stat_issues_icon: stat_issues_icon.downgrade(),
+            stat_issues_card: stat_issues_card.downgrade(),
+            problems_section: problems_section.downgrade(),
+        }
+    }
+}
+
+pub fn refresh_overview(ui: &Ui) {
+    let (apps_len, hidden, problems, apps, visible_indices, report) = {
+        let state = ui.state.borrow();
+
+        if !state.loaded {
+            return;
+        }
+
+        let Some(view) = state.view.as_ref() else {
+            return;
+        };
+
+        (
+            state.apps.len(),
+            view.overview_hidden,
+            view.problem_count,
+            view.apps.clone(),
+            view.overview_indices.clone(),
+            state.report.clone(),
+        )
+    };
+
+    update_stats(ui, apps_len, hidden, problems);
+    refresh_cards(ui, &apps, &visible_indices);
+    refresh_problems(ui, report.as_deref());
+}
+
+fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize) {
+    if let Some(label) = ui.overview.stat_installed.upgrade() {
+        label.set_label(&apps_len.to_string());
+    }
+
+    if let Some(label) = ui.overview.stat_installed_label.upgrade() {
+        label.set_visible(true);
+    }
+
+    if let Some(label) = ui.overview.stat_hidden.upgrade() {
+        label.set_label(&hidden.to_string());
+    }
+
+    if let Some(label) = ui.overview.stat_hidden_label.upgrade() {
+        label.set_visible(true);
+    }
+
+    if let Some(label) = ui.overview.stat_issues.upgrade() {
+        label.set_label(&problems.to_string());
+        label.set_visible(problems > 0);
+    }
+
+    if let Some(label) = ui.overview.stat_issues_label.upgrade() {
+        let text = match problems {
+            0 => "No desktop issues",
+            1 => "Issue",
+            _ => "Issues",
+        };
+        label.set_label(text);
+        label.set_visible(true);
+    }
+
+    if let Some(card) = ui.overview.stat_issues_card.upgrade() {
+        card.set_visible(problems > 0);
+    }
+
+    if let Some(section) = ui.overview.problems_section.upgrade() {
+        section.set_visible(problems > 0);
+    }
+
+    if let Some(icon) = ui.overview.stat_issues_icon.upgrade() {
+        icon.remove_css_class("success");
+        icon.remove_css_class("error");
+
+        if problems == 0 {
+            icon.add_css_class("success");
+            icon.set_icon_name(Some("emblem-ok-symbolic"));
+        } else {
+            icon.add_css_class("error");
+            icon.set_icon_name(Some("emblem-important-symbolic"));
+        }
+    }
+}
+
+fn refresh_cards(ui: &Ui, apps: &[DesktopEntry], visible_indices: &[usize]) {
+    let Some(grid) = ui.overview.grid.upgrade() else {
+        return;
+    };
+    clear_grid(&grid);
+
+    for (index, &app_index) in visible_indices.iter().take(12).enumerate() {
+        let app = &apps[app_index];
+        let card = {
+            let mut cards = ui.overview.cards.borrow_mut();
+            cards.get(&app.id).cloned().unwrap_or_else(|| {
+                let card = overview_card(ui, app);
+                cards.insert(app.id.clone(), card.clone());
+                card
+            })
+        };
+
+        card.fade
+            .set_visible(visible_indices.len() > 12 && index >= 9);
+        grid.attach(&card.root, (index % 3) as i32, (index / 3) as i32, 1, 1);
+    }
+
+    let shown: Vec<String> = visible_indices
+        .iter()
+        .take(12)
+        .map(|&index| apps[index].id.clone())
+        .collect();
+    ui.overview
+        .cards
+        .borrow_mut()
+        .retain(|id, _| shown.contains(id));
+}
+
+fn refresh_problems(ui: &Ui, report: Option<&DoctorReport>) {
+    let Some(box_) = ui.overview.problems_box.upgrade() else {
+        return;
+    };
+    clear_box(&box_);
+    let mut shown = 0;
+
+    if let Some(report) = report {
+        for diagnosis in &report.diagnoses {
+            for issue in &diagnosis.issues {
+                if issue.severity == IssueSeverity::Info {
+                    continue;
+                }
+
+                if shown >= 5 {
+                    break;
+                }
+
+                box_.append(&issue_row(ui, &diagnosis.app, issue));
+                shown += 1;
+            }
+        }
+
+        for orphan in report.orphan_overrides.iter().take(5 - shown.min(5)) {
+            box_.append(&orphan_row(orphan));
+            shown += 1;
+        }
+    }
+
+    if shown == 0 {
+        let label = Label::new(Some("No desktop file problems found."));
+        label.set_xalign(0.0);
+        label.add_css_class("dim-label");
+        box_.append(&label);
+    }
+}

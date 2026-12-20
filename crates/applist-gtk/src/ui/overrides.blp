@@ -1,0 +1,51 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box overrides_root {
+  orientation: vertical;
+  vexpand: true;
+
+  Adw.Clamp {
+    maximum-size: 980;
+    tightening-threshold: 720;
+    margin-top: 28;
+    margin-start: 18;
+    margin-end: 18;
+
+    child: Gtk.Box {
+      orientation: vertical;
+      spacing: 14;
+
+      Gtk.Label {
+        label: _("Desktop file overrides");
+        xalign: 0;
+        css-classes: ["title-1"];
+      }
+
+      Gtk.Label {
+        label: _("Desktop file overrides let you hide or edit an app using custom files in ~/.local/share/applications, leaving the original packaged file untouched. Removing an override restores the original entry.");
+        xalign: 0;
+        wrap: true;
+        css-classes: ["dim-label"];
+      }
+    };
+  }
+
+  Gtk.ScrolledWindow {
+    vexpand: true;
+    hscrollbar-policy: never;
+
+    child: Adw.ClampScrollable {
+      maximum-size: 980;
+      tightening-threshold: 720;
+      margin-top: 14;
+      margin-bottom: 32;
+      margin-start: 18;
+      margin-end: 18;
+
+      child: Gtk.ListView overrides_list {
+        hexpand: true;
+      };
+    };
+  }
+}

@@ -1,0 +1,46 @@
+using Gtk 4.0;
+using Adw 1;
+
+menu main_menu {
+  section {
+    item {
+      label: _("Refresh");
+      action: "app.refresh";
+    }
+    item {
+      label: _("About Application Manager");
+      action: "app.about";
+    }
+  }
+}
+
+Adw.NavigationPage main_page {
+  title: _("Application Manager");
+  tag: "main";
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      [start]
+      Gtk.Button search_button {
+        icon-name: "system-search-symbolic";
+        tooltip-text: _("Search applications");
+        css-classes: ["flat"];
+      }
+
+      title-widget: Adw.ViewSwitcher tabs_switcher {
+        stack: tabs;
+        policy: wide;
+      };
+
+      [end]
+      Gtk.MenuButton menu_button {
+        icon-name: "open-menu-symbolic";
+        tooltip-text: _("Main menu");
+        menu-model: main_menu;
+      }
+    }
+
+    content: Adw.ViewStack tabs {};
+  };
+}

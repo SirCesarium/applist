@@ -1,22 +1,53 @@
+use adw::Application;
 use adw::prelude::*;
-use adw::{Application, ApplicationWindow};
-use gtk::Builder;
+use gtk::gdk::Display;
+use gtk::gio;
+use gtk::{
+    CssProvider, IconTheme, STYLE_PROVIDER_PRIORITY_APPLICATION, Window,
+    style_context_add_provider_for_display,
+};
 
-const APP_ID: &str = "io.github.sircesarium.Applist";
+use app::activate;
+
+mod app;
+mod features;
+mod widgets;
+
+pub(crate) use applist_core::desktop::APP_ID;
+
+const ICON_RESOURCE_PATH: &str = "/io/github/sircesarium/Applist/icons";
 
 fn main() {
+    gio::resources_register_include!("applist.gresource").expect("register app resources");
+
     let app = Application::builder().application_id(APP_ID).build();
 
-    app.connect_activate(build_ui);
+    app.connect_startup(|_| {
+        load_icon_theme();
+        load_css();
+    });
+    app.connect_activate(activate);
     app.run();
 }
 
-fn build_ui(app: &Application) {
-    let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/window.ui")));
-    let window: ApplicationWindow = builder
-        .object("window")
-        .expect("window.ui defines the window object");
+fn load_icon_theme() {
+    Window::set_default_icon_name(APP_ID);
 
-    window.set_application(Some(app));
-    window.present();
+    if let Some(display) = Display::default() {
+        IconTheme::for_display(&display).add_resource_path(ICON_RESOURCE_PATH);
+    }
+}
+
+fn load_css() {
+    let provider = CssProvider::new();
+
+    provider.load_from_data(include_str!("style.css"));
+
+    if let Some(display) = Display::default() {
+        style_context_add_provider_for_display(
+            &display,
+            &provider,
+            STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
 }

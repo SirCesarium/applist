@@ -1,0 +1,99 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.NavigationPage search_page {
+  title: _("Search");
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      title-widget: Gtk.Box {
+        spacing: 6;
+
+        Gtk.SearchEntry search_entry {
+          placeholder-text: _("Search applications…");
+          width-request: 460;
+        }
+
+        Gtk.Box {
+          css-classes: ["linked"];
+          valign: center;
+
+          Gtk.ToggleButton search_filter_toggle {
+            active: true;
+            tooltip-text: _("Disable filters");
+            child: Gtk.Box {
+              spacing: 6;
+              Gtk.Image {
+                icon-name: "funnel-symbolic";
+              }
+              Gtk.Label {
+                label: _("Filter");
+              }
+            };
+          }
+
+          Gtk.ToggleButton search_filter {
+            tooltip-text: _("Choose filters");
+            child: Gtk.Image {
+              icon-name: "pan-down-symbolic";
+            };
+          }
+        }
+      };
+    }
+
+    content: Gtk.Box {
+      orientation: vertical;
+      vexpand: true;
+
+      Adw.Clamp {
+        maximum-size: 980;
+        tightening-threshold: 720;
+        margin-top: 16;
+        margin-start: 18;
+        margin-end: 18;
+
+        child: Gtk.Box {
+          orientation: vertical;
+          spacing: 10;
+
+          Gtk.Revealer search_filter_revealer {
+            transition-type: slide_down;
+            transition-duration: 200;
+            reveal-child: false;
+          }
+
+          Gtk.Box search_summary {
+            spacing: 8;
+
+            Gtk.Label search_count {
+              label: _("Loading applications…");
+              xalign: 0;
+              hexpand: true;
+              css-classes: ["caption", "dim-label"];
+            }
+          }
+        };
+      }
+
+      Gtk.ScrolledWindow {
+        vexpand: true;
+        hscrollbar-policy: never;
+
+        child: Adw.ClampScrollable {
+          maximum-size: 980;
+          tightening-threshold: 720;
+          margin-top: 10;
+          margin-bottom: 24;
+          margin-start: 18;
+          margin-end: 18;
+
+          child: Gtk.ListView search_results {
+            hexpand: true;
+          };
+        };
+      }
+    };
+  };
+}

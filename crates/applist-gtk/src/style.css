@@ -1,0 +1,91 @@
+.app-card {
+  padding: 14px;
+}
+
+.overview-app-card {
+  padding: 16px;
+}
+
+.fade-bottom {
+  background-image: linear-gradient(
+    to bottom,
+    alpha(@window_bg_color, 0),
+    @window_bg_color
+  );
+  border-radius: 0 0 12px 12px;
+}
+
+.stat-card {
+  padding: 18px 20px;
+}
+
+.stat-button {
+  background-image: none;
+  box-shadow: none;
+}
+
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: smaller;
+  font-weight: 500;
+  background-color: alpha(currentColor, 0.08);
+}
+
+.clean-banner {
+  padding: 18px;
+}
+
+.clean-icon {
+  color: @success_color;
+}
+
+.problem-row {
+  padding: 10px 12px;
+}
+
+.row-card {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+.filter-panel {
+  padding: 14px 16px;
+}
+
+.filter-option-count {
+  font-size: smaller;
+  opacity: 0.65;
+}
+
+.pill:checked .filter-option-count {
+  opacity: 0.85;
+}
+
+listbox > row {
+  padding: 0;
+}
+
+listview > row {
+  padding: 0;
+}
+
+@keyframes skeleton-pulse {
+  from {
+    background-color: alpha(currentColor, 0.06);
+  }
+  to {
+    background-color: alpha(currentColor, 0.15);
+  }
+}
+
+.skeleton-block {
+  background-color: alpha(currentColor, 0.09);
+  border-radius: 8px;
+  animation: skeleton-pulse 1.2s ease-in-out infinite alternate;
+}
+
+.skeleton-icon {
+  border-radius: 12px;
+}

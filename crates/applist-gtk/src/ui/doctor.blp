@@ -1,0 +1,169 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box doctor_root {
+  orientation: vertical;
+  vexpand: true;
+
+  Adw.Clamp {
+    maximum-size: 1040;
+    tightening-threshold: 720;
+    margin-top: 28;
+    margin-start: 18;
+    margin-end: 18;
+
+    child: Gtk.Box {
+      orientation: vertical;
+      spacing: 24;
+
+      Gtk.Box {
+        spacing: 12;
+
+        Gtk.Box {
+          orientation: vertical;
+          spacing: 4;
+          hexpand: true;
+
+          Gtk.Label {
+            label: _("Check for problems");
+            xalign: 0;
+            css-classes: ["title-1"];
+          }
+
+          Gtk.Label {
+            label: _("Find broken launchers, missing icons, and orphan overrides.");
+            xalign: 0;
+            wrap: true;
+            css-classes: ["dim-label"];
+          }
+        }
+
+        Gtk.Button doctor_fix {
+          label: _("Autofix");
+          tooltip-text: _("Apply safe automatic fixes");
+          css-classes: ["suggested-action"];
+          valign: center;
+        }
+      }
+
+      Gtk.Box {
+        spacing: 12;
+        homogeneous: true;
+
+        Gtk.Box {
+          spacing: 12;
+          css-classes: ["card", "stat-card"];
+
+          Gtk.Image {
+            icon-name: "view-grid-symbolic";
+            pixel-size: 32;
+            css-classes: ["dim-label"];
+            valign: center;
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 2;
+            hexpand: true;
+
+            Gtk.Label doctor_stat_apps {
+              label: "—";
+              xalign: 0;
+              css-classes: ["title-1"];
+            }
+
+            Gtk.Label {
+              label: _("Apps checked");
+              xalign: 0;
+              css-classes: ["caption", "dim-label"];
+            }
+          }
+        }
+
+        Gtk.Box {
+          spacing: 12;
+          css-classes: ["card", "stat-card"];
+
+          Gtk.Image {
+            icon-name: "dialog-error-symbolic";
+            pixel-size: 32;
+            css-classes: ["error"];
+            valign: center;
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 2;
+            hexpand: true;
+
+            Gtk.Label doctor_stat_errors {
+              label: "—";
+              xalign: 0;
+              css-classes: ["title-1"];
+            }
+
+            Gtk.Label {
+              label: _("Errors");
+              xalign: 0;
+              css-classes: ["caption", "dim-label"];
+            }
+          }
+        }
+
+        Gtk.Box {
+          spacing: 12;
+          css-classes: ["card", "stat-card"];
+
+          Gtk.Image {
+            icon-name: "emblem-important-symbolic";
+            pixel-size: 32;
+            css-classes: ["warning"];
+            valign: center;
+          }
+
+          Gtk.Box {
+            orientation: vertical;
+            spacing: 2;
+            hexpand: true;
+
+            Gtk.Label doctor_stat_warnings {
+              label: "—";
+              xalign: 0;
+              css-classes: ["title-1"];
+            }
+
+            Gtk.Label {
+              label: _("Warnings");
+              xalign: 0;
+              css-classes: ["caption", "dim-label"];
+            }
+          }
+        }
+      }
+
+      Gtk.Label {
+        label: _("Findings");
+        xalign: 0;
+        css-classes: ["title-3"];
+      }
+    };
+  }
+
+  Gtk.ScrolledWindow {
+    vexpand: true;
+    hscrollbar-policy: never;
+
+    child: Adw.ClampScrollable {
+      maximum-size: 1040;
+      tightening-threshold: 720;
+      margin-top: 12;
+      margin-bottom: 32;
+      margin-start: 18;
+      margin-end: 18;
+
+      child: Gtk.ListView doctor_content {
+        hexpand: true;
+      };
+    };
+  }
+}

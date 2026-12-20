@@ -5,10 +5,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const SOURCE_DIR: &str = "src/ui";
+const RESOURCE_MANIFEST: &str = "assets/icons.gresource.xml";
+const RESOURCE_SOURCE_DIR: &str = "../../data/icons/hicolor";
+const RESOURCE_OUTPUT: &str = "applist.gresource";
 
 fn main() {
     println!("cargo:rerun-if-env-changed=BLUEPRINT_COMPILER");
     println!("cargo:rerun-if-changed={SOURCE_DIR}");
+    println!("cargo:rerun-if-changed={RESOURCE_MANIFEST}");
+    println!("cargo:rerun-if-changed={RESOURCE_SOURCE_DIR}");
+
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set"));
+    compile_resources(&out_dir);
 
     let compiler = env::var_os("BLUEPRINT_COMPILER").unwrap_or_else(|| "blueprint-compiler".into());
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set"));
@@ -25,6 +33,31 @@ fn main() {
     for input in inputs {
         compile(&compiler, &input, &out_dir);
     }
+}
+
+fn compile_resources(out_dir: &Path) {
+    println!("cargo:rerun-if-env-changed=GLIB_COMPILE_RESOURCES");
+
+    let compiler =
+        env::var_os("GLIB_COMPILE_RESOURCES").unwrap_or_else(|| "glib-compile-resources".into());
+    let output = out_dir.join(RESOURCE_OUTPUT);
+    let status = Command::new(compiler)
+        .arg("--sourcedir")
+        .arg(RESOURCE_SOURCE_DIR)
+        .arg("--target")
+        .arg(&output)
+        .arg(RESOURCE_MANIFEST)
+        .status()
+        .unwrap_or_else(|error| {
+            panic!(
+                "could not run `glib-compile-resources`: {error}; install glib2 or set GLIB_COMPILE_RESOURCES to its path"
+            )
+        });
+
+    assert!(
+        status.success(),
+        "glib-compile-resources failed for {RESOURCE_MANIFEST}"
+    );
 }
 
 fn compile(compiler: &OsStr, input: &Path, out_dir: &Path) {

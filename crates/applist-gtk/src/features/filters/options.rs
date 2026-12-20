@@ -1,0 +1,46 @@
+use applist_core::desktop::FacetKind;
+
+pub(crate) const UI_FACETS: [FacetKind; 3] =
+    [FacetKind::Status, FacetKind::Type, FacetKind::Health];
+
+pub(super) fn facet_title(kind: FacetKind) -> &'static str {
+    match kind {
+        FacetKind::Status => "Menu visibility",
+        FacetKind::Type => "Type",
+        FacetKind::Health => "Health",
+        other => other.label(),
+    }
+}
+
+pub(super) fn option_text(kind: FacetKind, value: &str, fallback: &str) -> String {
+    let value_lower = value.trim().to_ascii_lowercase();
+
+    let text = match (kind, value_lower.as_str()) {
+        (FacetKind::Status, "visible") => "Shown in menu",
+        (FacetKind::Status, "hidden") => "Hidden from menu",
+        (FacetKind::NoDisplay, "false") => "Shown in menu",
+        (FacetKind::NoDisplay, "true") => "Hidden from menu",
+        (FacetKind::Hidden, "false") => "Not marked Hidden",
+        (FacetKind::Hidden, "true") => "Marked Hidden",
+        (FacetKind::OnlyShowIn, "none") => "No restriction",
+        (FacetKind::OnlyShowIn, "present") => "Restricted to desktops",
+        (FacetKind::NotShowIn, "none") => "Not excluded",
+        (FacetKind::NotShowIn, "present") => "Excluded from desktops",
+        (FacetKind::TryExec, "unset") => "Not set",
+        (FacetKind::TryExec, "present") => "Available",
+        (FacetKind::TryExec, "missing") => "Missing",
+        (FacetKind::Overrides, "none") => "No overrides",
+        (FacetKind::Overrides, "present") => "Has overrides",
+        (FacetKind::Health, "ok") => "Healthy",
+        (FacetKind::Health, "warning") => "Warning",
+        (FacetKind::Health, "error") => "Error",
+        (FacetKind::Kind, "native") => "Native app",
+        (FacetKind::Kind, "flatpak") => "Flatpak app",
+        (FacetKind::Kind, "appimage") => "AppImage app",
+        (FacetKind::Kind, "snap") => "Snap app",
+        (FacetKind::Kind, "wine") => "Wine app",
+        _ => fallback,
+    };
+
+    text.to_string()
+}

@@ -1,0 +1,213 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.ScrolledWindow overview_root {
+  vexpand: true;
+  hscrollbar-policy: never;
+
+  child: Adw.Clamp {
+    maximum-size: 1120;
+    tightening-threshold: 720;
+    margin-top: 28;
+    margin-bottom: 32;
+    margin-start: 24;
+    margin-end: 24;
+
+    child: Gtk.Box {
+      orientation: vertical;
+      spacing: 32;
+
+      Gtk.Box {
+        orientation: vertical;
+        spacing: 4;
+
+        Gtk.Label {
+          label: _("Overview");
+          xalign: 0;
+          css-classes: ["title-1"];
+        }
+
+        Gtk.Label {
+          label: _("A summary of your desktop applications.");
+          xalign: 0;
+          wrap: true;
+          css-classes: ["dim-label"];
+        }
+      }
+
+      Gtk.Box stats_row {
+        spacing: 18;
+        homogeneous: true;
+
+        Gtk.Button stat_installed_button {
+          css-classes: ["card", "stat-card", "stat-button"];
+          tooltip-text: _("Show all installed apps");
+
+          child: Gtk.Box {
+            spacing: 14;
+            hexpand: true;
+
+            Gtk.Image {
+              icon-name: "view-grid-symbolic";
+              pixel-size: 32;
+              css-classes: ["dim-label"];
+              valign: center;
+            }
+
+            Gtk.Box {
+              spacing: 8;
+              hexpand: true;
+              valign: center;
+
+              Gtk.Label stat_installed {
+                label: "—";
+                xalign: 0;
+                css-classes: ["title-1"];
+              }
+
+              Gtk.Label stat_installed_label {
+                label: _("Installed apps");
+                visible: false;
+                xalign: 0;
+                valign: center;
+                ellipsize: end;
+                css-classes: ["title-1"];
+              }
+            }
+          };
+        }
+
+        Gtk.Button stat_hidden_button {
+          css-classes: ["card", "stat-card", "stat-button"];
+          tooltip-text: _("Show hidden apps");
+
+          child: Gtk.Box {
+            spacing: 14;
+            hexpand: true;
+
+            Gtk.Image {
+              icon-name: "view-conceal-symbolic";
+              pixel-size: 32;
+              css-classes: ["dim-label"];
+              valign: center;
+            }
+
+            Gtk.Box {
+              spacing: 8;
+              hexpand: true;
+              valign: center;
+
+              Gtk.Label stat_hidden {
+                label: "—";
+                xalign: 0;
+                css-classes: ["title-1"];
+              }
+
+              Gtk.Label stat_hidden_label {
+                label: _("Hidden apps");
+                visible: false;
+                xalign: 0;
+                valign: center;
+                ellipsize: end;
+                css-classes: ["title-1"];
+              }
+            }
+          };
+        }
+
+        Gtk.Button stat_issues_card {
+          css-classes: ["card", "stat-card", "stat-button"];
+          tooltip-text: _("Show desktop issues");
+
+          child: Gtk.Box {
+            spacing: 14;
+            hexpand: true;
+
+            Gtk.Image stat_issues_icon {
+              icon-name: "emblem-ok-symbolic";
+              pixel-size: 32;
+              valign: center;
+            }
+
+            Gtk.Box {
+              spacing: 8;
+              hexpand: true;
+              valign: center;
+
+              Gtk.Label stat_issues {
+                label: "—";
+                xalign: 0;
+                css-classes: ["title-1"];
+              }
+
+              Gtk.Label stat_issues_label {
+                label: _("No desktop issues");
+                visible: false;
+                xalign: 0;
+                valign: center;
+                ellipsize: end;
+                css-classes: ["title-1"];
+              }
+            }
+          };
+        }
+      }
+
+      Gtk.Box {
+        orientation: vertical;
+        spacing: 18;
+
+        Gtk.Box {
+          spacing: 12;
+
+          Gtk.Label {
+            label: _("Installed applications");
+            xalign: 0;
+            hexpand: true;
+            css-classes: ["title-3"];
+          }
+
+          Gtk.Button overview_view_all {
+            label: _("View all");
+            valign: center;
+            css-classes: ["flat"];
+          }
+        }
+
+        Gtk.Grid overview_apps {
+          column-homogeneous: true;
+          row-spacing: 18;
+          column-spacing: 18;
+          valign: start;
+        }
+      }
+
+      Gtk.Box problems_section {
+        orientation: vertical;
+        spacing: 18;
+
+        Gtk.Box {
+          spacing: 12;
+
+          Gtk.Label {
+            label: _("Desktop file problems");
+            xalign: 0;
+            hexpand: true;
+            css-classes: ["title-3"];
+          }
+
+          Gtk.Button overview_doctor {
+            label: _("Check for problems");
+            valign: center;
+            css-classes: ["flat"];
+          }
+        }
+
+        Gtk.Box problems_box {
+          orientation: vertical;
+          spacing: 10;
+        }
+      }
+    };
+  };
+}
