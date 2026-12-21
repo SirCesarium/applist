@@ -2,31 +2,22 @@ use std::sync::Arc;
 use std::thread::spawn;
 
 use adw::prelude::*;
-use applist_core::desktop::{AppFilter, DesktopEntry, DoctorReport, FilterIndex, Health};
+use applist_core::desktop::{AppFilter, DesktopEntry, DoctorReport, Health, OwnedFilterIndex};
 
-use crate::app::{ComputedView, Msg, Ui, ViewData, default_filter};
+use crate::app::{ComputedView, Msg, Ui, ViewCache, ViewData, default_filter};
 use crate::features::applications::refresh_applications;
 use crate::features::filters::{UI_FACETS, refresh_panels};
 use crate::features::overview::refresh_overview;
 use crate::features::search::refresh_search_if_visible;
 
-/// Computes filtered lists, search matches, overview entries and facet counts.
-pub(crate) fn compute_view(
-    apps: &[DesktopEntry],
+/// Builds the reusable index and the filter-independent overview data.
+pub(crate) fn build_view_cache(
+    generation: u64,
+    apps: Arc<Vec<DesktopEntry>>,
     desktops: &[String],
     health: &[Health],
-    filter: &AppFilter,
-    query: &str,
-) -> ComputedView {
-    let index = FilterIndex::new(apps, desktops, health);
-    let (app_indices, facets) = index.indices_and_facets(filter, &UI_FACETS);
-    let total = app_indices.len();
-
-    let mut search_filter = filter.clone();
-    search_filter.query = query.trim().to_string();
-    let search_indices = index.matching_indices(&search_filter);
-    let search_total = search_indices.len();
-
+) -> ViewCache {
+    let index = OwnedFilterIndex::new(apps.clone(), desktops, health);
     let base_facets = index.facets(&AppFilter::new(), &UI_FACETS);
     let overview_indices: Vec<usize> = index
         .matching_indices(&default_filter())
@@ -39,15 +30,35 @@ pub(crate) fn compute_view(
         .filter(|app| app.no_display && !app.is_hidden)
         .count();
 
+    ViewCache {
+        generation,
+        apps,
+        index,
+        base_facets,
+        overview_indices: Arc::new(overview_indices),
+        overview_hidden,
+    }
+}
+
+/// Computes filtered lists, search matches and facet counts from a cached index.
+pub(crate) fn compute_view(cache: &ViewCache, filter: &AppFilter, query: &str) -> ComputedView {
+    let (app_indices, facets) = cache.index.indices_and_facets(filter, &UI_FACETS);
+    let total = app_indices.len();
+
+    let mut search_filter = filter.clone();
+    search_filter.query = query.trim().to_string();
+    let search_indices = cache.index.matching_indices(&search_filter);
+    let search_total = search_indices.len();
+
     ComputedView {
         app_indices: Arc::new(app_indices),
         total,
         search_indices: Arc::new(search_indices),
         search_total,
         facets,
-        base_facets,
-        overview_indices: Arc::new(overview_indices),
-        overview_hidden,
+        base_facets: cache.base_facets.clone(),
+        overview_indices: cache.overview_indices.clone(),
+        overview_hidden: cache.overview_hidden,
     }
 }
 
@@ -61,15 +72,18 @@ pub(crate) fn current_query(ui: &Ui) -> String {
 
 fn spawn_view(ui: &Ui) {
     let (
+        load_id,
         generation,
         filter_revision,
         data_generation,
+        index_generation,
         apps,
         desktops,
         health,
         filter,
         query,
         problem_count,
+        cache,
     ) = {
         let mut state = ui.state.borrow_mut();
 
@@ -84,27 +98,38 @@ fn spawn_view(ui: &Ui) {
         } else {
             AppFilter::new()
         };
+        let cache = state
+            .view_cache
+            .as_ref()
+            .filter(|cache| cache.generation == state.index_generation)
+            .cloned();
 
         (
+            state.load_generation,
             generation,
             state.filter_revision,
             state.data_generation,
+            state.index_generation,
             state.apps.clone(),
             state.desktops.clone(),
             state.health.clone(),
             filter,
             current_query(ui),
             collect_problem_count(state.report.as_deref()),
+            cache,
         )
     };
     let tx = ui.tx.clone();
 
     spawn(move || {
-        let computed = compute_view(&apps, &desktops, &health, &filter, &query);
+        let cache = cache.unwrap_or_else(|| {
+            Arc::new(build_view_cache(index_generation, apps, &desktops, &health))
+        });
+        let computed = compute_view(&cache, &filter, &query);
         let view = ViewData {
             filter_revision,
             data_generation,
-            apps,
+            apps: cache.apps.clone(),
             app_indices: computed.app_indices,
             total: computed.total,
             search_indices: computed.search_indices,
@@ -116,7 +141,12 @@ fn spawn_view(ui: &Ui) {
             problem_count,
         };
 
-        let _ = tx.send_blocking(Msg::ViewReady { generation, view });
+        let _ = tx.send_blocking(Msg::ViewReady {
+            load_id,
+            generation,
+            view,
+            cache: Some(cache),
+        });
     });
 }
 
@@ -140,12 +170,26 @@ pub fn request_search(ui: &Ui) {
     spawn_view(ui);
 }
 
-pub fn apply_view(ui: &Ui, generation: u64, view: ViewData) {
+pub fn apply_view(
+    ui: &Ui,
+    load_id: u64,
+    generation: u64,
+    view: ViewData,
+    cache: Option<Arc<ViewCache>>,
+) {
     let (refresh_apps, refresh_overview_page) = {
         let mut state = ui.state.borrow_mut();
 
-        if state.view_generation != generation {
+        if state.load_generation != load_id || state.view_generation != generation {
             return;
+        }
+
+        if let Some(cache) = cache {
+            if cache.generation != state.index_generation {
+                return;
+            }
+
+            state.view_cache = Some(cache);
         }
 
         let refresh_apps = state.rendered_apps_revision != view.filter_revision;

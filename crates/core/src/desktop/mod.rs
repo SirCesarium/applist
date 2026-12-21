@@ -27,8 +27,8 @@ pub use discovery::{
 };
 pub use entry::{APP_ID, DesktopEntry};
 pub use filter::{
-    AppFilter, Facet, FacetKind, FacetOption, FilterIndex, FilterResult, MenuStatus, filter_apps,
-    filter_apps_with_health,
+    AppFilter, Facet, FacetKind, FacetOption, FilterIndex, FilterResult, MenuStatus,
+    OwnedFilterIndex, filter_apps, filter_apps_with_health,
 };
 pub use icon::{
     IconCache, IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon,

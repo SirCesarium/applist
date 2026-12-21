@@ -7,7 +7,7 @@ use std::sync::Arc;
 use adw::{ApplicationWindow, NavigationView, ToastOverlay, ViewStack};
 use applist_core::desktop::{
     AppFilter, AppMetadata, AppOverride, DesktopEntry, DoctorReport, Facet, FacetKind, Health,
-    UninstallPlan,
+    OwnedFilterIndex, UninstallPlan,
 };
 use async_channel::Sender;
 use gtk::Box;
@@ -48,8 +48,10 @@ pub enum Msg {
         message: String,
     },
     ViewReady {
+        load_id: u64,
         generation: u64,
         view: ViewData,
+        cache: Option<Arc<ViewCache>>,
     },
     DetailsMetadata {
         app_id: String,
@@ -58,10 +60,13 @@ pub enum Msg {
 }
 
 pub struct Loaded {
-    pub apps: Vec<DesktopEntry>,
+    pub apps: Arc<Vec<DesktopEntry>>,
     pub desktops: Vec<String>,
     pub icons: HashMap<String, PathBuf>,
     pub view: ComputedView,
+    pub cache: Arc<ViewCache>,
+    pub filter_revision: u64,
+    pub query: String,
 }
 
 pub struct DetailsReady {
@@ -77,6 +82,16 @@ pub struct ComputedView {
     pub search_indices: Arc<Vec<usize>>,
     pub search_total: usize,
     pub facets: Vec<Facet>,
+    pub base_facets: Vec<Facet>,
+    pub overview_indices: Arc<Vec<usize>>,
+    pub overview_hidden: usize,
+}
+
+/// Index and filter-independent data reused across filter and search requests.
+pub struct ViewCache {
+    pub generation: u64,
+    pub apps: Arc<Vec<DesktopEntry>>,
+    pub index: OwnedFilterIndex,
     pub base_facets: Vec<Facet>,
     pub overview_indices: Arc<Vec<usize>>,
     pub overview_hidden: usize,
@@ -115,10 +130,12 @@ pub struct State {
     pub search_generation: u64,
     pub filter_revision: u64,
     pub data_generation: u64,
+    pub index_generation: u64,
     pub rendered_apps_revision: u64,
     pub rendered_overview_generation: u64,
     pub view_generation: u64,
     pub view: Option<ViewData>,
+    pub view_cache: Option<Arc<ViewCache>>,
 }
 
 impl State {
@@ -141,10 +158,12 @@ impl State {
             search_generation: 0,
             filter_revision: 0,
             data_generation: 0,
+            index_generation: 0,
             rendered_apps_revision: 0,
             rendered_overview_generation: 0,
             view_generation: 0,
             view: None,
+            view_cache: None,
         }
     }
 }

@@ -200,7 +200,8 @@ pub fn app_image(ui: &Ui, app: &DesktopEntry, size: i32) -> Image {
         .unwrap_or("application-x-executable-symbolic");
     let image = Image::new();
 
-    apply_named_icon(&image, icon_name, size);
+    image.set_icon_name(Some(icon_name));
+    image.set_pixel_size(size);
     image
 }
 

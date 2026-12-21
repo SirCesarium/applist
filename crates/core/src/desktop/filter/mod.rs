@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -164,8 +165,8 @@ pub struct FilterResult<'a> {
 /// Precomputed facet data for a slice of applications and desktops.
 pub struct FilterIndex<'a> {
     apps: &'a [DesktopEntry],
-    entries: Vec<EntryFacets<'a>>,
-    by_id: HashMap<&'a str, usize>,
+    entries: Vec<EntryFacets>,
+    by_id: HashMap<String, usize>,
 }
 
 impl<'a> FilterIndex<'a> {
@@ -187,7 +188,7 @@ impl<'a> FilterIndex<'a> {
         let by_id = apps
             .iter()
             .enumerate()
-            .map(|(index, entry)| (entry.id.as_str(), index))
+            .map(|(index, entry)| (entry.id.clone(), index))
             .collect();
 
         Self {
@@ -197,44 +198,13 @@ impl<'a> FilterIndex<'a> {
         }
     }
 
-    fn base_indices(&self, filter: &AppFilter) -> Vec<usize> {
-        let query = filter.query.trim();
-
-        if query.is_empty() {
-            return (0..self.apps.len()).collect();
-        }
-
-        search(self.apps, query, usize::MAX)
-            .into_iter()
-            .filter_map(|entry| self.by_id.get(entry.id.as_str()).copied())
-            .collect()
-    }
-
     /// Returns matching application indices and the requested facet counts.
     pub fn indices_and_facets(
         &self,
         filter: &AppFilter,
         kinds: &[FacetKind],
     ) -> (Vec<usize>, Vec<Facet>) {
-        let base = self.base_indices(filter);
-        let matched: Vec<usize> = base
-            .iter()
-            .copied()
-            .filter(|&index| self.entries[index].matches(filter))
-            .collect();
-        let facets = if kinds.is_empty() {
-            Vec::new()
-        } else {
-            let base_entries: Vec<&EntryFacets<'_>> =
-                base.iter().map(|&index| &self.entries[index]).collect();
-
-            kinds
-                .iter()
-                .map(|&kind| build_facet(kind, &base_entries, filter))
-                .collect()
-        };
-
-        (matched, facets)
+        filter_indices(self.apps, &self.entries, &self.by_id, filter, kinds)
     }
 
     /// Returns matching application indices only.
@@ -259,6 +229,100 @@ impl<'a> FilterIndex<'a> {
 
         FilterResult { apps, facets }
     }
+}
+
+/// Precomputed index that owns its application data and can be shared across threads.
+pub struct OwnedFilterIndex {
+    apps: Arc<Vec<DesktopEntry>>,
+    entries: Vec<EntryFacets>,
+    by_id: HashMap<String, usize>,
+}
+
+impl OwnedFilterIndex {
+    /// Builds an index from shared application data and aligned health values.
+    pub fn new(apps: Arc<Vec<DesktopEntry>>, desktops: &[String], health: &[Health]) -> Self {
+        let entries = apps
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                EntryFacets::new(
+                    entry,
+                    desktops,
+                    health.get(index).copied().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let by_id = apps
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.id.clone(), index))
+            .collect();
+
+        Self {
+            apps,
+            entries,
+            by_id,
+        }
+    }
+
+    /// Application data backing this index.
+    pub fn apps(&self) -> &[DesktopEntry] {
+        &self.apps
+    }
+
+    /// Returns matching application indices and the requested facet counts.
+    pub fn indices_and_facets(
+        &self,
+        filter: &AppFilter,
+        kinds: &[FacetKind],
+    ) -> (Vec<usize>, Vec<Facet>) {
+        filter_indices(&self.apps, &self.entries, &self.by_id, filter, kinds)
+    }
+
+    /// Returns matching application indices only.
+    pub fn matching_indices(&self, filter: &AppFilter) -> Vec<usize> {
+        self.indices_and_facets(filter, &[]).0
+    }
+
+    /// Returns facet counts for the query in `filter`, ignoring facet selections.
+    pub fn facets(&self, filter: &AppFilter, kinds: &[FacetKind]) -> Vec<Facet> {
+        self.indices_and_facets(filter, kinds).1
+    }
+}
+
+fn filter_indices(
+    apps: &[DesktopEntry],
+    entries: &[EntryFacets],
+    by_id: &HashMap<String, usize>,
+    filter: &AppFilter,
+    kinds: &[FacetKind],
+) -> (Vec<usize>, Vec<Facet>) {
+    let query = filter.query.trim();
+    let base: Vec<usize> = if query.is_empty() {
+        (0..apps.len()).collect()
+    } else {
+        search(apps, query, usize::MAX)
+            .into_iter()
+            .filter_map(|entry| by_id.get(entry.id.as_str()).copied())
+            .collect()
+    };
+    let matched: Vec<usize> = base
+        .iter()
+        .copied()
+        .filter(|&index| entries[index].matches(filter))
+        .collect();
+    let facets = if kinds.is_empty() {
+        Vec::new()
+    } else {
+        let base_entries: Vec<&EntryFacets> = base.iter().map(|&index| &entries[index]).collect();
+
+        kinds
+            .iter()
+            .map(|&kind| build_facet(kind, &base_entries, filter))
+            .collect()
+    };
+
+    (matched, facets)
 }
 
 /// Filters applications and computes facet counts for the current selection.

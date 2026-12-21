@@ -94,10 +94,9 @@ impl TryExecState {
     }
 }
 
-pub(super) struct EntryFacets<'a> {
-    entry: &'a DesktopEntry,
-    source: &'a str,
-    kind: &'a str,
+pub(super) struct EntryFacets {
+    source: String,
+    kind: String,
     type_value: String,
     status: MenuStatus,
     try_exec: TryExecState,
@@ -105,14 +104,15 @@ pub(super) struct EntryFacets<'a> {
     has_only_show_in: bool,
     has_not_show_in: bool,
     has_overrides: bool,
+    no_display: bool,
+    is_hidden: bool,
 }
 
-impl<'a> EntryFacets<'a> {
-    pub(super) fn new(entry: &'a DesktopEntry, desktops: &[String], health: Health) -> Self {
+impl EntryFacets {
+    pub(super) fn new(entry: &DesktopEntry, desktops: &[String], health: Health) -> Self {
         Self {
-            entry,
-            source: entry.source.as_str(),
-            kind: entry.kind.as_str(),
+            source: entry.source.as_str().to_string(),
+            kind: entry.kind.clone(),
             type_value: unified_type(entry.source, &entry.kind),
             status: MenuStatus::for_entry(entry, desktops),
             try_exec: try_exec_state(entry),
@@ -120,6 +120,8 @@ impl<'a> EntryFacets<'a> {
             has_only_show_in: !entry.only_show_in.is_empty(),
             has_not_show_in: !entry.not_show_in.is_empty(),
             has_overrides: !entry.overrides.is_empty(),
+            no_display: entry.no_display,
+            is_hidden: entry.is_hidden,
         }
     }
 
@@ -140,8 +142,8 @@ impl<'a> EntryFacets<'a> {
             FacetKind::Kind => self.kind.eq_ignore_ascii_case(wanted),
             FacetKind::Type => self.type_value.eq_ignore_ascii_case(wanted),
             FacetKind::Status => self.status.as_str().eq_ignore_ascii_case(wanted),
-            FacetKind::NoDisplay => bool_str(self.entry.no_display).eq_ignore_ascii_case(wanted),
-            FacetKind::Hidden => bool_str(self.entry.is_hidden).eq_ignore_ascii_case(wanted),
+            FacetKind::NoDisplay => bool_str(self.no_display).eq_ignore_ascii_case(wanted),
+            FacetKind::Hidden => bool_str(self.is_hidden).eq_ignore_ascii_case(wanted),
             FacetKind::OnlyShowIn => {
                 presence_str(self.has_only_show_in).eq_ignore_ascii_case(wanted)
             }
@@ -154,12 +156,12 @@ impl<'a> EntryFacets<'a> {
 
     fn facet_value(&self, kind: FacetKind) -> String {
         match kind {
-            FacetKind::Source => self.source.to_string(),
-            FacetKind::Kind => self.kind.to_string(),
+            FacetKind::Source => self.source.clone(),
+            FacetKind::Kind => self.kind.clone(),
             FacetKind::Type => self.type_value.clone(),
             FacetKind::Status => self.status.as_str().to_string(),
-            FacetKind::NoDisplay => bool_str(self.entry.no_display).to_string(),
-            FacetKind::Hidden => bool_str(self.entry.is_hidden).to_string(),
+            FacetKind::NoDisplay => bool_str(self.no_display).to_string(),
+            FacetKind::Hidden => bool_str(self.is_hidden).to_string(),
             FacetKind::OnlyShowIn => presence_str(self.has_only_show_in).to_string(),
             FacetKind::NotShowIn => presence_str(self.has_not_show_in).to_string(),
             FacetKind::TryExec => self.try_exec.as_str().to_string(),
@@ -251,11 +253,7 @@ pub(super) fn is_selected_value(selection: &[String], value: &str) -> bool {
 /// Building the index is the only step that inspects menu rules, executables and
 /// precomputed health. Repeated filtering and facet counting then stay in memory.
 
-pub(super) fn build_facet(
-    kind: FacetKind,
-    entries: &[&EntryFacets<'_>],
-    filter: &AppFilter,
-) -> Facet {
+pub(super) fn build_facet(kind: FacetKind, entries: &[&EntryFacets], filter: &AppFilter) -> Facet {
     let selection = filter.selections(kind);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
 

@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use freedesktop_icons::{default_theme_gtk, lookup};
+use freedesktop_icons::lookup;
 use image::ImageReader;
 use infer::get_from_path;
 use resvg::render as render_tree;
@@ -12,8 +12,62 @@ use resvg::usvg::{Options, Resolvers, Tree};
 
 const SIZES: [u16; 7] = [256, 128, 64, 48, 32, 24, 16];
 
-fn current_theme() -> String {
-    default_theme_gtk().unwrap_or_else(|| "hicolor".to_string())
+fn current_theme() -> &'static str {
+    static THEME: OnceLock<String> = OnceLock::new();
+
+    THEME.get_or_init(resolve_active_theme)
+}
+
+/// Reads the icon theme from GTK configuration, gsettings and finally falls back to hicolor.
+fn resolve_active_theme() -> String {
+    read_gtk_settings_theme()
+        .or_else(read_gsettings_theme)
+        .unwrap_or_else(|| "hicolor".to_string())
+}
+
+fn read_gtk_settings_theme() -> Option<String> {
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+
+    for version in ["gtk-4.0", "gtk-3.0"] {
+        let path = config_home.join(version).join("settings.ini");
+        let Ok(contents) = fs::read_to_string(path) else {
+            continue;
+        };
+
+        for line in contents.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+
+            if key.trim() == "gtk-icon-theme-name" {
+                let value = value.trim().trim_matches('"').trim_matches('\'');
+
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+
+    None
+}
+
+fn read_gsettings_theme() -> Option<String> {
+    let output = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let value = String::from_utf8(output.stdout).ok()?;
+    let value = value.trim().trim_matches('\'').trim();
+
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 /// Returns true when the file is a raster image according to its magic bytes.
@@ -106,7 +160,8 @@ fn resolve_icon_uncached(icon: &str) -> Option<PathBuf> {
 
     let theme = current_theme();
 
-    lookup_by_size(icon, &theme, false).or_else(|| lookup(icon).with_cache().find())
+    lookup_by_size(icon, theme, false)
+        .or_else(|| lookup(icon).with_theme(theme).with_cache().find())
 }
 
 fn resolve_raster_icon_uncached(icon: &str) -> Option<PathBuf> {
@@ -122,7 +177,7 @@ fn resolve_raster_icon_uncached(icon: &str) -> Option<PathBuf> {
 
     let theme = current_theme();
 
-    lookup_by_size(icon, &theme, true).or(Some(resolved))
+    lookup_by_size(icon, theme, true).or(Some(resolved))
 }
 
 /// Decoded icon in row-major RGBA format, suitable for GUI toolkits.

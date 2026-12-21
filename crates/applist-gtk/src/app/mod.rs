@@ -37,7 +37,8 @@ use crate::trace;
 
 pub(crate) use loading::{apply_details, apply_loaded, show_loading_skeleton, spawn_load};
 pub use state::{
-    ComputedView, DetailsReady, LazyPages, Loaded, Msg, State, Ui, ViewData, default_filter,
+    ComputedView, DetailsReady, LazyPages, Loaded, Msg, State, Ui, ViewCache, ViewData,
+    default_filter,
 };
 pub(crate) use view::apply_view;
 pub(crate) use view::{current_query, refresh_view_data};
@@ -268,7 +269,12 @@ fn handle_message(ui: &Ui, message: Msg) {
     match message {
         Msg::Loaded { load_id, loaded } => apply_loaded(ui, load_id, loaded),
         Msg::DetailsReady { load_id, details } => apply_details(ui, load_id, details),
-        Msg::ViewReady { generation, view } => apply_view(ui, generation, view),
+        Msg::ViewReady {
+            load_id,
+            generation,
+            view,
+            cache,
+        } => apply_view(ui, load_id, generation, view, cache),
         Msg::DetailsMetadata { app_id, metadata } => {
             {
                 let mut state = ui.state.borrow_mut();

@@ -9,8 +9,10 @@ use applist_core::desktop::{
     package_names_for,
 };
 
-use crate::app::view::compute_view;
-use crate::app::{DetailsReady, Loaded, Msg, Ui, ViewData, current_query, refresh_view_data};
+use crate::app::view::{build_view_cache, compute_view};
+use crate::app::{
+    DetailsReady, Loaded, Msg, Ui, ViewData, current_query, refresh_view_data, request_view,
+};
 use crate::features::applications::show_loading as show_applications_loading;
 use crate::features::details::refresh_open_details;
 use crate::features::doctor::{refresh_doctor, show_loading as show_doctor_loading};
@@ -68,7 +70,7 @@ pub fn show_loading_skeleton(ui: &Ui) {
 
 pub fn spawn_load(ui: &Ui) {
     let tx = ui.tx.clone();
-    let (load_id, filter, query) = {
+    let (load_id, filter, query, filter_revision, index_generation) = {
         let mut state = ui.state.borrow_mut();
 
         state.load_generation = state.load_generation.wrapping_add(1);
@@ -76,6 +78,9 @@ pub fn spawn_load(ui: &Ui) {
         state.diagnostics_ready = false;
         state.report = None;
         state.health.clear();
+        state.index_generation = state.index_generation.wrapping_add(1);
+        state.view_generation = state.view_generation.wrapping_add(1);
+        state.view_cache = None;
 
         let filter = if state.filters_enabled {
             state.filter.clone()
@@ -83,16 +88,28 @@ pub fn spawn_load(ui: &Ui) {
             applist_core::desktop::AppFilter::new()
         };
 
-        (state.load_generation, filter, current_query(ui))
+        (
+            state.load_generation,
+            filter,
+            current_query(ui),
+            state.filter_revision,
+            state.index_generation,
+        )
     };
 
     spawn(move || {
         trace::mark("load: start");
 
-        let mut apps = applications_without_packages();
+        let mut apps = Arc::new(applications_without_packages());
         let desktops = current_desktops();
         let icons = collect_icons(&apps);
-        let computed = compute_view(&apps, &desktops, &[], &filter, &query);
+        let cache = Arc::new(build_view_cache(
+            index_generation,
+            apps.clone(),
+            &desktops,
+            &[],
+        ));
+        let computed = compute_view(&cache, &filter, &query);
         let overview_icons: Vec<PathBuf> = computed
             .overview_indices
             .iter()
@@ -101,6 +118,7 @@ pub fn spawn_load(ui: &Ui) {
             .collect();
 
         predecode_icons(overview_icons, 54);
+
         let all_icons: Vec<PathBuf> = icons.values().cloned().collect();
 
         trace::mark("load: fast snapshot ready");
@@ -110,6 +128,9 @@ pub fn spawn_load(ui: &Ui) {
             desktops: desktops.clone(),
             icons,
             view: computed,
+            cache,
+            filter_revision,
+            query,
         };
 
         if tx.send_blocking(Msg::Loaded { load_id, loaded }).is_err() {
@@ -123,7 +144,7 @@ pub fn spawn_load(ui: &Ui) {
         let packages = package_names_for(&apps);
         trace::mark("load: packages ready");
 
-        for app in &mut apps {
+        for app in Arc::make_mut(&mut apps).iter_mut() {
             app.package_name = packages.get(&app.path).cloned();
         }
 
@@ -158,24 +179,91 @@ fn collect_icons(apps: &[applist_core::desktop::DesktopEntry]) -> HashMap<String
     icons
 }
 
+fn resolve_gtk_icons(
+    apps: &[applist_core::desktop::DesktopEntry],
+    icons: &mut HashMap<String, PathBuf>,
+) {
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
+    let theme = gtk::IconTheme::for_display(&display);
+    let scale = display
+        .monitors()
+        .item(0)
+        .and_then(|monitor| monitor.downcast::<gtk::gdk::Monitor>().ok())
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1);
+    let mut resolved: HashMap<String, Option<PathBuf>> = HashMap::new();
+
+    for app in apps {
+        if icons.contains_key(&app.id) {
+            continue;
+        }
+
+        let Some(name) = app
+            .icon
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let path = resolved
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                theme
+                    .lookup_icon(
+                        name,
+                        &[],
+                        64,
+                        scale,
+                        gtk::TextDirection::None,
+                        gtk::IconLookupFlags::FORCE_REGULAR,
+                    )
+                    .file()
+                    .and_then(|file| file.path())
+            })
+            .clone();
+
+        if let Some(path) = path {
+            icons.insert(app.id.clone(), path);
+        }
+    }
+}
+
 pub fn apply_loaded(ui: &Ui, load_id: u64, loaded: Loaded) {
-    let apps = Arc::new(loaded.apps);
+    let apps = loaded.apps;
+    let mut icons = loaded.icons;
+    resolve_gtk_icons(&apps, &mut icons);
+
+    let overview_icons: Vec<PathBuf> = loaded
+        .view
+        .overview_indices
+        .iter()
+        .take(12)
+        .filter_map(|&index| icons.get(&apps[index].id).cloned())
+        .collect();
+    predecode_icons(overview_icons, 54);
+
+    let all_icons: Vec<PathBuf> = icons.values().cloned().collect();
+    spawn(move || predecode_icons(all_icons, 64));
+
     let app_index = apps
         .iter()
         .enumerate()
         .map(|(index, app)| (app.id.clone(), index))
         .collect();
-
-    {
+    let query = current_query(ui);
+    let applied = {
         let mut state = ui.state.borrow_mut();
 
         if state.load_generation != load_id {
             return;
         }
 
-        let filter_revision = state.filter_revision.wrapping_add(1);
+        let filter_matches =
+            state.filter_revision == loaded.filter_revision && query == loaded.query;
         let data_generation = state.data_generation.wrapping_add(1);
-        let view_generation = state.view_generation.wrapping_add(1);
 
         state.apps = apps.clone();
         state.app_index = app_index;
@@ -183,31 +271,48 @@ pub fn apply_loaded(ui: &Ui, load_id: u64, loaded: Loaded) {
         state.overrides = Arc::new(Vec::new());
         state.report = None;
         state.health.clear();
-        state.icons = loaded.icons;
+        state.icons = icons;
         state.loaded = true;
         state.diagnostics_ready = false;
-        state.filter_revision = filter_revision;
         state.data_generation = data_generation;
-        state.view_generation = view_generation;
-        state.rendered_apps_revision = filter_revision;
-        state.rendered_overview_generation = data_generation;
-        state.view = Some(ViewData {
-            filter_revision,
-            data_generation,
-            apps,
-            app_indices: loaded.view.app_indices,
-            total: loaded.view.total,
-            search_indices: loaded.view.search_indices,
-            search_total: loaded.view.search_total,
-            facets: loaded.view.facets,
-            base_facets: loaded.view.base_facets,
-            overview_indices: loaded.view.overview_indices,
-            overview_hidden: loaded.view.overview_hidden,
-            problem_count: 0,
-        });
-    }
+
+        if loaded.cache.generation == state.index_generation {
+            state.view_cache = Some(loaded.cache);
+        }
+
+        if !filter_matches {
+            state.view = None;
+            false
+        } else {
+            let filter_revision = state.filter_revision;
+
+            state.rendered_apps_revision = filter_revision;
+            state.rendered_overview_generation = data_generation;
+            state.view = Some(ViewData {
+                filter_revision,
+                data_generation,
+                apps,
+                app_indices: loaded.view.app_indices,
+                total: loaded.view.total,
+                search_indices: loaded.view.search_indices,
+                search_total: loaded.view.search_total,
+                facets: loaded.view.facets,
+                base_facets: loaded.view.base_facets,
+                overview_indices: loaded.view.overview_indices,
+                overview_hidden: loaded.view.overview_hidden,
+                problem_count: 0,
+            });
+            true
+        }
+    };
 
     trace::mark("ui: loaded applied");
+
+    if !applied {
+        refresh_open_details(ui);
+        request_view(ui);
+        return;
+    }
 
     refresh_overview(ui);
     crate::features::applications::refresh_applications(ui);
@@ -237,6 +342,8 @@ pub fn apply_details(ui: &Ui, load_id: u64, details: DetailsReady) {
         state.report = Some(Arc::new(details.report));
         state.health = details.health;
         state.diagnostics_ready = true;
+        state.index_generation = state.index_generation.wrapping_add(1);
+        state.view_cache = None;
 
         let apps = state.apps.clone();
 
