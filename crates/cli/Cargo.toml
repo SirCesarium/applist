@@ -16,3 +16,4 @@ viuer.workspace = true
 image.workspace = true
 crossterm.workspace = true
 console.workspace = true
+libc.workspace = true

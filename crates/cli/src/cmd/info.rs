@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 
-use applist_core::desktop::{AppMetadata, current_desktops, describe_app, menu_hide_reason, resolve_icon};
+use applist_core::desktop::{
+    AppMetadata, current_desktops, describe_app, menu_hide_reason, resolve_icon,
+};
 use clap::Args;
 use serde::Serialize;
 use serde_json::to_string_pretty;
@@ -62,7 +64,10 @@ impl Info {
             metadata.size_label().as_deref().unwrap_or("-")
         );
         println!("License:    {}", metadata.license.as_deref().unwrap_or("-"));
-        println!("Homepage:   {}", metadata.homepage.as_deref().unwrap_or("-"));
+        println!(
+            "Homepage:   {}",
+            metadata.homepage.as_deref().unwrap_or("-")
+        );
         println!(
             "Installed:  {}",
             metadata.install_date.as_deref().unwrap_or("-")

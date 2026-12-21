@@ -198,11 +198,7 @@ impl<'de> Deserialize<'de> for Source {
     }
 }
 
-fn os_release_ids() -> Vec<String> {
-    let Ok(content) = fs::read_to_string("/etc/os-release") else {
-        return Vec::new();
-    };
-
+fn parse_os_release_ids(content: &str) -> Vec<String> {
     let mut ids = Vec::new();
 
     for line in content.lines() {
@@ -214,7 +210,9 @@ fn os_release_ids() -> Vec<String> {
             continue;
         }
 
-        let value = value.trim_matches('"').to_lowercase();
+        let value = value
+            .trim_matches(|ch| ch == '"' || ch == '\'')
+            .to_lowercase();
 
         ids.extend(value.split_whitespace().map(str::to_string));
     }
@@ -222,55 +220,64 @@ fn os_release_ids() -> Vec<String> {
     ids
 }
 
+fn package_manager_for_ids(ids: &[String]) -> Option<PackageManager> {
+    let has = |name: &str| ids.iter().any(|id| id == name);
+
+    if ["debian", "ubuntu", "linuxmint", "raspbian", "pop"]
+        .iter()
+        .any(|id| has(id))
+    {
+        Some(PackageManager::Apt)
+    } else if [
+        "arch",
+        "manjaro",
+        "endeavouros",
+        "garuda",
+        "cachyos",
+        "artix",
+    ]
+    .iter()
+    .any(|id| has(id))
+    {
+        Some(PackageManager::Pacman)
+    } else if [
+        "fedora",
+        "rhel",
+        "centos",
+        "rocky",
+        "almalinux",
+        "nobara",
+        "bazzite",
+    ]
+    .iter()
+    .any(|id| has(id))
+    {
+        Some(PackageManager::Dnf)
+    } else if ["opensuse", "suse", "sles"].iter().any(|id| has(id)) {
+        Some(PackageManager::Zypper)
+    } else if ["alpine", "postmarketos"].iter().any(|id| has(id)) {
+        Some(PackageManager::Apk)
+    } else if has("void") {
+        Some(PackageManager::Xbps)
+    } else if ["gentoo", "funtoo"].iter().any(|id| has(id)) {
+        Some(PackageManager::Portage)
+    } else {
+        None
+    }
+}
+
+fn os_release_ids() -> Vec<String> {
+    let Ok(content) = fs::read_to_string("/etc/os-release") else {
+        return Vec::new();
+    };
+
+    parse_os_release_ids(&content)
+}
+
 fn system_package_manager() -> Option<PackageManager> {
     static SOURCE: OnceLock<Option<PackageManager>> = OnceLock::new();
 
-    *SOURCE.get_or_init(|| {
-        let ids = os_release_ids();
-        let has = |name: &str| ids.iter().any(|id| id == name);
-
-        if ["debian", "ubuntu", "linuxmint", "raspbian", "pop"]
-            .iter()
-            .any(|id| has(id))
-        {
-            Some(PackageManager::Apt)
-        } else if [
-            "arch",
-            "manjaro",
-            "endeavouros",
-            "garuda",
-            "cachyos",
-            "artix",
-        ]
-        .iter()
-        .any(|id| has(id))
-        {
-            Some(PackageManager::Pacman)
-        } else if [
-            "fedora",
-            "rhel",
-            "centos",
-            "rocky",
-            "almalinux",
-            "nobara",
-            "bazzite",
-        ]
-        .iter()
-        .any(|id| has(id))
-        {
-            Some(PackageManager::Dnf)
-        } else if ["opensuse", "suse", "sles"].iter().any(|id| has(id)) {
-            Some(PackageManager::Zypper)
-        } else if ["alpine", "postmarketos"].iter().any(|id| has(id)) {
-            Some(PackageManager::Apk)
-        } else if has("void") {
-            Some(PackageManager::Xbps)
-        } else if ["gentoo", "funtoo"].iter().any(|id| has(id)) {
-            Some(PackageManager::Portage)
-        } else {
-            None
-        }
-    })
+    *SOURCE.get_or_init(|| package_manager_for_ids(&os_release_ids()))
 }
 
 fn is_flatpak_path(path: &Path, home: Option<&Path>, data_home: Option<&Path>) -> bool {
@@ -341,7 +348,7 @@ pub(crate) fn flatpak_scope(path: &Path) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{PackageManager, Source};
+    use super::{PackageManager, Source, package_manager_for_ids, parse_os_release_ids};
 
     #[test]
     fn parses_and_serializes_sources() {
@@ -353,6 +360,21 @@ mod tests {
         assert_eq!(Source::Local.label(), "Local");
         assert_eq!(Source::Unknown.as_str(), "unknown");
         assert_eq!("".parse::<Source>().unwrap(), Source::Unknown);
+    }
+
+    #[test]
+    fn parses_os_release_quotes_and_managers() {
+        let gentoo = "NAME='Gentoo'\nID='gentoo'\nPRETTY_NAME='Gentoo Linux'\n";
+        let ids = parse_os_release_ids(gentoo);
+
+        assert_eq!(ids, ["gentoo"]);
+        assert_eq!(package_manager_for_ids(&ids), Some(PackageManager::Portage));
+
+        let opensuse = "ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n";
+        let ids = parse_os_release_ids(opensuse);
+
+        assert_eq!(ids, ["opensuse-tumbleweed", "opensuse", "suse"]);
+        assert_eq!(package_manager_for_ids(&ids), Some(PackageManager::Zypper));
     }
 
     #[test]

@@ -22,6 +22,13 @@ pub struct UninstallPlan {
     pub removes: String,
 }
 
+impl UninstallPlan {
+    /// Shell-quoted command without privilege escalation, for previews.
+    pub fn command_line(&self) -> String {
+        super::super::process::command_line(Path::new(&self.program), &self.args)
+    }
+}
+
 struct UninstallSpec {
     program: &'static str,
     args: Vec<String>,
@@ -74,7 +81,35 @@ struct NixProfileElement {
     store_paths: Vec<String>,
 }
 
-fn parse_nix_profile(output: &[u8], store_root: &Path) -> Option<(String, Vec<String>, bool)> {
+#[derive(Debug, PartialEq)]
+struct NixCommand {
+    program: &'static str,
+    package: String,
+    args: Vec<String>,
+    needs_root: bool,
+}
+
+fn parse_nix_env_output(output: &str, store_root: &Path) -> Option<NixCommand> {
+    for line in output.lines() {
+        let mut tokens = line.split_whitespace();
+        let Some(name) = tokens.next() else {
+            continue;
+        };
+
+        if tokens.any(|token| Path::new(token) == store_root) {
+            return Some(NixCommand {
+                program: "nix-env",
+                package: name.to_string(),
+                args: vec!["--uninstall".to_string(), name.to_string()],
+                needs_root: false,
+            });
+        }
+    }
+
+    None
+}
+
+fn parse_nix_profile(output: &[u8], store_root: &Path) -> Option<NixCommand> {
     let list: NixProfileList = serde_json::from_slice(output).ok()?;
 
     for (name, element) in list.elements {
@@ -84,19 +119,36 @@ fn parse_nix_profile(output: &[u8], store_root: &Path) -> Option<(String, Vec<St
             .any(|path| Path::new(path) == store_root);
 
         if belongs {
-            return Some((
-                name.clone(),
-                vec!["profile".to_string(), "remove".to_string(), name],
-                false,
-            ));
+            return Some(NixCommand {
+                program: "nix",
+                package: name.clone(),
+                args: vec![
+                    "--extra-experimental-features".to_string(),
+                    "nix-command flakes".to_string(),
+                    "profile".to_string(),
+                    "remove".to_string(),
+                    name,
+                ],
+                needs_root: false,
+            });
         }
     }
 
     None
 }
 
-fn nix_profile_uninstall(store_root: &Path) -> Option<(String, Vec<String>, bool)> {
-    let output = command_output("nix", &["profile", "list", "--json"]).ok()?;
+fn nix_profile_uninstall(store_root: &Path) -> Option<NixCommand> {
+    let output = command_output(
+        "nix",
+        &[
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "profile",
+            "list",
+            "--json",
+        ],
+    )
+    .ok()?;
 
     if !output.status.success() {
         return None;
@@ -105,7 +157,7 @@ fn nix_profile_uninstall(store_root: &Path) -> Option<(String, Vec<String>, bool
     parse_nix_profile(&output.stdout, store_root)
 }
 
-fn nix_uninstall(entry: &DesktopEntry) -> Result<(String, Vec<String>, bool), UninstallError> {
+fn nix_uninstall(entry: &DesktopEntry) -> Result<NixCommand, UninstallError> {
     let canonical = std::fs::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone());
     let store_root = parse_nix_store_root(&canonical).ok_or(UninstallError::NixNotStore)?;
 
@@ -115,26 +167,14 @@ fn nix_uninstall(entry: &DesktopEntry) -> Result<(String, Vec<String>, bool), Un
         if output.status.success() {
             let stdout = String::from_utf8_lossy(&output.stdout);
 
-            for line in stdout.lines() {
-                let mut tokens = line.split_whitespace();
-                let Some(name) = tokens.next() else {
-                    continue;
-                };
-                let belongs = tokens.any(|token| Path::new(token) == store_root);
-
-                if belongs {
-                    return Ok((
-                        name.to_string(),
-                        vec!["--uninstall".to_string(), name.to_string()],
-                        false,
-                    ));
-                }
+            if let Some(command) = parse_nix_env_output(&stdout, &store_root) {
+                return Ok(command);
             }
         }
     }
 
-    if let Some(plan) = nix_profile_uninstall(&store_root) {
-        return Ok(plan);
+    if let Some(command) = nix_profile_uninstall(&store_root) {
+        return Ok(command);
     }
 
     match output {
@@ -185,14 +225,14 @@ impl PackageManager {
         keep_data: bool,
     ) -> Result<UninstallPlan, UninstallError> {
         if self == PackageManager::Nix {
-            let (package, args, needs_root) = nix_uninstall(entry)?;
+            let command = nix_uninstall(entry)?;
 
             return Ok(UninstallPlan {
                 id: entry.id.clone(),
-                package,
-                program: "nix-env".to_string(),
-                args,
-                needs_root,
+                package: command.package,
+                program: command.program.to_string(),
+                args: command.args,
+                needs_root: command.needs_root,
                 affected: vec![entry.id.clone()],
                 removes: "the package from the current Nix profile".to_string(),
             });
@@ -484,15 +524,35 @@ mod tests {
 
         assert_eq!(
             plan,
-            Some((
-                "other".to_string(),
-                vec![
+            Some(super::NixCommand {
+                program: "nix",
+                package: "other".to_string(),
+                args: vec![
+                    "--extra-experimental-features".to_string(),
+                    "nix-command flakes".to_string(),
                     "profile".to_string(),
                     "remove".to_string(),
-                    "other".to_string()
+                    "other".to_string(),
                 ],
-                false
-            ))
+                needs_root: false,
+            })
+        );
+    }
+
+    #[test]
+    fn parses_nix_env_output() {
+        let output = "hello /nix/store/aaa-hello-2.12\nother /nix/store/bbb-other-1.0\n";
+        let plan =
+            super::parse_nix_env_output(output, std::path::Path::new("/nix/store/bbb-other-1.0"));
+
+        assert_eq!(
+            plan,
+            Some(super::NixCommand {
+                program: "nix-env",
+                package: "other".to_string(),
+                args: vec!["--uninstall".to_string(), "other".to_string()],
+                needs_root: false,
+            })
         );
     }
 

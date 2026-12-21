@@ -190,6 +190,17 @@ fn strip_xbps_version(package: &str) -> &str {
     }
 }
 
+fn parse_xbps_owner_line(line: &str) -> Option<(&str, &str)> {
+    let (package, file) = line.split_once(": ")?;
+    let file = file.trim();
+    let path = match file.find(" (") {
+        Some(index) => file[..index].trim_end(),
+        None => file,
+    };
+
+    (!package.trim().is_empty() && !path.is_empty()).then_some((package.trim(), path))
+}
+
 fn xbps_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
     let mut map = HashMap::new();
 
@@ -204,15 +215,12 @@ fn xbps_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
         let mut matched = false;
 
         for line in output.lines() {
-            let Some((package, file)) = line.split_once(": ") else {
+            let Some((package, file)) = parse_xbps_owner_line(line) else {
                 continue;
             };
 
             matched = true;
-            map.insert(
-                PathBuf::from(file.trim()),
-                strip_xbps_version(package.trim()).to_string(),
-            );
+            map.insert(PathBuf::from(file), strip_xbps_version(package).to_string());
         }
 
         if !matched {
@@ -295,7 +303,8 @@ fn portage_packages(paths: &[PathBuf]) -> HashMap<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_portage_output, strip_apk_version, strip_portage_version, strip_xbps_version,
+        parse_portage_output, parse_xbps_owner_line, strip_apk_version, strip_portage_version,
+        strip_xbps_version,
     };
 
     #[test]
@@ -306,6 +315,20 @@ mod tests {
         assert_eq!(
             strip_portage_version("sys-apps/coreutils-9.4"),
             "sys-apps/coreutils"
+        );
+    }
+
+    #[test]
+    fn parses_xbps_owner_output() {
+        let line =
+            "mousepad-0.7.0_1: /usr/share/applications/org.xfce.mousepad.desktop (regular file)";
+
+        assert_eq!(
+            parse_xbps_owner_line(line),
+            Some((
+                "mousepad-0.7.0_1",
+                "/usr/share/applications/org.xfce.mousepad.desktop"
+            ))
         );
     }
 

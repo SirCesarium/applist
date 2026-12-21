@@ -54,7 +54,9 @@ impl Uninstall {
         };
         let policy = ElevationPolicy::cli(has_graphical_session());
         let command = match resolve_command(&plan, policy) {
-            Ok(command) => command,
+            Ok(command) => command.command_line(),
+            // Dry-run must not require an elevation helper just to preview the plan.
+            Err(_) if self.dry_run => plan.command_line(),
             Err(error) => {
                 eprintln!("{} {error}", style("error:").red().bold());
                 return ExitCode::FAILURE;
@@ -70,7 +72,7 @@ impl Uninstall {
         println!("  Package:  {}", style(&plan.package).yellow().bold());
         println!("  Source:   {}", app.source);
         println!("  Removes:  {}", style(&plan.removes).yellow());
-        println!("  Command:  {}", style(command.command_line()).cyan());
+        println!("  Command:  {}", style(command).cyan());
 
         if plan.affected.len() > 1 {
             println!("  Affects:  {} desktop entries", plan.affected.len());

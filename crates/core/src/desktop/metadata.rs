@@ -53,9 +53,17 @@ pub fn format_size(bytes: u64) -> String {
 }
 
 fn parse_size(text: &str) -> Option<u64> {
-    let mut parts = text.split_whitespace();
-    let value: f64 = parts.next()?.replace(',', ".").parse().ok()?;
-    let unit = parts.next()?.to_ascii_lowercase();
+    let trimmed = text.trim();
+    let split = trimmed
+        .find(|ch: char| !ch.is_ascii_digit() && ch != '.' && ch != ',')
+        .unwrap_or(trimmed.len());
+
+    if split == 0 {
+        return None;
+    }
+
+    let value: f64 = trimmed[..split].replace(',', ".").parse().ok()?;
+    let unit = trimmed[split..].trim().to_ascii_lowercase();
 
     let multiplier = match unit.as_str() {
         "b" | "bytes" => 1.0,
@@ -175,38 +183,62 @@ fn snap_metadata(package: &str) -> AppMetadata {
     }
 }
 
-fn apk_metadata(package: &str) -> AppMetadata {
-    let Some(output) = command_stdout("apk", &["info", "-a", package]) else {
-        return AppMetadata::default();
-    };
-    let version = command_stdout("apk", &["info", "-v", package]).and_then(|text| {
-        let first = text.split_whitespace().next()?.to_string();
-        let prefix = format!("{package}-");
+fn apk_field<'a>(text: &'a str, field: &str) -> Option<&'a str> {
+    let suffix = format!(" {field}");
+    let mut lines = text.lines();
 
-        first.strip_prefix(&prefix).map(str::to_string)
+    while let Some(line) = lines.next() {
+        let Some(header) = line.trim_end().strip_suffix(':') else {
+            continue;
+        };
+
+        if header.ends_with(&suffix) {
+            return lines.find(|line| !line.trim().is_empty()).map(str::trim);
+        }
+    }
+
+    None
+}
+
+fn parse_apk_info(text: &str, package: &str) -> AppMetadata {
+    let prefix = format!("{package}-");
+    let version = text.lines().find_map(|line| {
+        let header = line.trim_end().strip_suffix(':')?;
+        let (token, _) = header.split_once(' ')?;
+
+        token.strip_prefix(&prefix).map(str::to_string)
     });
 
     AppMetadata {
         version,
-        size_bytes: field_after(&output, "size")
-            .or_else(|| field_after(&output, "installed size"))
+        size_bytes: apk_field(text, "installed size")
+            .or_else(|| apk_field(text, "size"))
             .and_then(parse_size),
-        license: field_after(&output, "license").and_then(clean),
-        homepage: field_after(&output, "webpage")
-            .or_else(|| field_after(&output, "url"))
+        license: apk_field(text, "license").and_then(clean),
+        homepage: apk_field(text, "webpage")
+            .or_else(|| apk_field(text, "url"))
             .and_then(clean),
         install_date: None,
     }
+}
+
+fn apk_metadata(package: &str) -> AppMetadata {
+    command_stdout("apk", &["info", "-a", package])
+        .map(|output| parse_apk_info(&output, package))
+        .unwrap_or_default()
 }
 
 fn xbps_metadata(package: &str) -> AppMetadata {
     let query = |property: &str| {
         command_stdout("xbps-query", &["-p", property, package]).and_then(|value| clean(&value))
     };
+    let prefix = format!("{package}-");
+    let version =
+        query("pkgver").map(|value| value.strip_prefix(&prefix).unwrap_or(&value).to_string());
 
     AppMetadata {
-        version: query("pkgver"),
-        size_bytes: query("installed_size").and_then(|value| value.parse().ok()),
+        version,
+        size_bytes: query("installed_size").and_then(|value| parse_size(&value)),
         license: query("license"),
         homepage: query("homepage"),
         install_date: query("install-date"),
@@ -323,7 +355,10 @@ pub fn describe_app(app: &DesktopEntry) -> AppMetadata {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_size, parse_flatpak_info, parse_pacman_info, parse_rpm_info, parse_size};
+    use super::{
+        format_size, parse_apk_info, parse_flatpak_info, parse_pacman_info, parse_rpm_info,
+        parse_size,
+    };
 
     #[test]
     fn formats_and_parses_sizes() {
@@ -333,7 +368,22 @@ mod tests {
         assert_eq!(parse_size("12.5 MiB"), Some(13_107_200));
         assert_eq!(parse_size("1,5 GiB"), Some(1_610_612_736));
         assert_eq!(parse_size("512 B"), Some(512));
+        assert_eq!(parse_size("2257KB"), Some(2_257_000));
         assert_eq!(parse_size("nope"), None);
+    }
+
+    #[test]
+    fn parses_apk_output() {
+        let output = "mousepad-0.6.3-r1 description:\nSimple Text Editor for Xfce4\n\nmousepad-0.6.3-r1 webpage:\nhttps://gitlab.xfce.org/apps/mousepad\n\nmousepad-0.6.3-r1 installed size:\n540 KiB\n\nmousepad-0.6.3-r1 license:\nGPL-2.0-or-later\n";
+        let meta = parse_apk_info(output, "mousepad");
+
+        assert_eq!(meta.version.as_deref(), Some("0.6.3-r1"));
+        assert_eq!(meta.size_bytes, Some(552_960));
+        assert_eq!(meta.license.as_deref(), Some("GPL-2.0-or-later"));
+        assert_eq!(
+            meta.homepage.as_deref(),
+            Some("https://gitlab.xfce.org/apps/mousepad")
+        );
     }
 
     #[test]
