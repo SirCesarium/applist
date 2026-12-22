@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::OnceLock;
 
@@ -301,8 +301,25 @@ fn is_nix_path(path: &Path, home: Option<&Path>) -> bool {
 pub fn source_for_path(path: &Path) -> Source {
     let home = home_dir();
     let data_home = data_home();
+    let data_dirs = data_dirs();
 
-    if is_flatpak_path(path, home.as_deref(), data_home.as_deref()) {
+    source_for_path_in(
+        path,
+        home.as_deref(),
+        data_home.as_deref(),
+        &data_dirs,
+        system_package_manager(),
+    )
+}
+
+fn source_for_path_in(
+    path: &Path,
+    home: Option<&Path>,
+    data_home: Option<&Path>,
+    data_dirs: &[PathBuf],
+    system_manager: Option<PackageManager>,
+) -> Source {
+    if is_flatpak_path(path, home, data_home) {
         return Source::Package(PackageManager::Flatpak);
     }
 
@@ -310,22 +327,19 @@ pub fn source_for_path(path: &Path) -> Source {
         return Source::Package(PackageManager::Snap);
     }
 
-    if is_nix_path(path, home.as_deref()) {
+    if is_nix_path(path, home) {
         return Source::Package(PackageManager::Nix);
     }
 
-    if data_home
-        .as_deref()
-        .is_some_and(|root| path.starts_with(root.join("applications")))
-    {
+    if data_home.is_some_and(|root| path.starts_with(root.join("applications"))) {
         return Source::Local;
     }
 
-    if data_dirs()
+    if data_dirs
         .iter()
         .any(|root| path.starts_with(root.join("applications")))
     {
-        return system_package_manager()
+        return system_manager
             .map(Source::Package)
             .unwrap_or(Source::System);
     }
@@ -348,7 +362,11 @@ pub(crate) fn flatpak_scope(path: &Path) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{PackageManager, Source, package_manager_for_ids, parse_os_release_ids};
+    use std::path::{Path, PathBuf};
+
+    use super::{
+        PackageManager, Source, package_manager_for_ids, parse_os_release_ids, source_for_path_in,
+    };
 
     #[test]
     fn parses_and_serializes_sources() {
@@ -375,6 +393,118 @@ mod tests {
 
         assert_eq!(ids, ["opensuse-tumbleweed", "opensuse", "suse"]);
         assert_eq!(package_manager_for_ids(&ids), Some(PackageManager::Zypper));
+    }
+
+    #[test]
+    fn maps_hybrid_distributions_through_id_and_id_like() {
+        let cases = [
+            ("ubuntu", Some(PackageManager::Apt)),
+            ("linuxmint", Some(PackageManager::Apt)),
+            ("cachyos", Some(PackageManager::Pacman)),
+            ("bazzite", Some(PackageManager::Dnf)),
+            ("nobara", Some(PackageManager::Dnf)),
+            ("alpine", Some(PackageManager::Apk)),
+            ("postmarketos", Some(PackageManager::Apk)),
+            ("void", Some(PackageManager::Xbps)),
+            ("funtoo", Some(PackageManager::Portage)),
+            ("nixos", None),
+        ];
+
+        for (id, expected) in cases {
+            let text = format!("ID={id}\n");
+            let ids = parse_os_release_ids(&text);
+
+            assert_eq!(package_manager_for_ids(&ids), expected, "for ID={id}");
+        }
+
+        let hybrid = "ID=bazzite\nID_LIKE=\"fedora rhel\"\n";
+        let ids = parse_os_release_ids(hybrid);
+
+        assert_eq!(ids, ["bazzite", "fedora", "rhel"]);
+        assert_eq!(package_manager_for_ids(&ids), Some(PackageManager::Dnf));
+    }
+
+    #[test]
+    fn detects_sources_from_paths_with_precedence() {
+        let home = Path::new("/home/cesar");
+        let data_home = Path::new("/home/cesar/.local/share");
+        let data_dirs = [
+            PathBuf::from("/var/lib/flatpak/exports/share"),
+            PathBuf::from("/usr/share"),
+        ];
+        let apt = Some(PackageManager::Apt);
+        let cases = [
+            (
+                "/var/lib/flatpak/exports/share/applications/org.example.App.desktop",
+                Source::Package(PackageManager::Flatpak),
+            ),
+            (
+                "/home/cesar/.local/share/flatpak/exports/share/applications/org.example.App.desktop",
+                Source::Package(PackageManager::Flatpak),
+            ),
+            (
+                "/home/cesar/.local/share/flatpak/app/org.example.App/current/active/export/share/applications/org.example.App.desktop",
+                Source::Package(PackageManager::Flatpak),
+            ),
+            (
+                "/var/lib/snapd/desktop/applications/firefox_firefox.desktop",
+                Source::Package(PackageManager::Snap),
+            ),
+            (
+                "/run/current-system/sw/share/applications/firefox.desktop",
+                Source::Package(PackageManager::Nix),
+            ),
+            (
+                "/etc/profiles/per-user/cesar/share/applications/firefox.desktop",
+                Source::Package(PackageManager::Nix),
+            ),
+            (
+                "/nix/store/abc-firefox/share/applications/firefox.desktop",
+                Source::Package(PackageManager::Nix),
+            ),
+            (
+                "/home/cesar/.nix-profile/share/applications/firefox.desktop",
+                Source::Package(PackageManager::Nix),
+            ),
+            (
+                "/home/cesar/.local/share/applications/local.desktop",
+                Source::Local,
+            ),
+            (
+                "/usr/share/applications/vim.desktop",
+                Source::Package(PackageManager::Apt),
+            ),
+            ("/opt/tool/tool.desktop", Source::Unknown),
+        ];
+
+        for (path, expected) in cases {
+            assert_eq!(
+                source_for_path_in(
+                    Path::new(path),
+                    Some(home),
+                    Some(data_home),
+                    &data_dirs,
+                    apt
+                ),
+                expected,
+                "for path {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn falls_back_to_system_when_no_manager_is_detected() {
+        let data_dirs = [PathBuf::from("/usr/share")];
+
+        let source = source_for_path_in(
+            Path::new("/usr/share/applications/vim.desktop"),
+            None,
+            Some(Path::new("/home/cesar/.local/share")),
+            &data_dirs,
+            None,
+        );
+
+        assert_eq!(source, Source::System);
     }
 
     #[test]
