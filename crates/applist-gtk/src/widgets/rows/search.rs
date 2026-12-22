@@ -5,7 +5,7 @@ use crate::widgets::format::{app_display_name, source_badge};
 use adw::prelude::*;
 use applist_core::desktop::DesktopEntry;
 use gtk::pango::EllipsizeMode;
-use gtk::{Align, Box, Button, Orientation, Widget};
+use gtk::{Align, Box, GestureClick, Orientation, Widget};
 
 pub fn search_row(ui: &Ui, app: &DesktopEntry) -> Widget {
     let container = Box::new(Orientation::Horizontal, 12);
@@ -34,14 +34,13 @@ pub fn search_row(ui: &Ui, app: &DesktopEntry) -> Widget {
     text.append(&one_line_label(&app.id, &["caption", "dim-label"]));
     container.append(&text);
 
-    let details = Button::with_label("Details");
-    details.set_valign(Align::Center);
-    let ui_details = ui.clone();
-    let app_details = app.clone();
-    details.connect_clicked(move |_| {
-        open_details(&ui_details, &app_details);
+    let click = GestureClick::new();
+    let ui_click = ui.clone();
+    let app_click = app.clone();
+    click.connect_released(move |_, _, _, _| {
+        open_details(&ui_click, &app_click);
     });
-    container.append(&details);
+    container.add_controller(click);
 
     container.upcast()
 }

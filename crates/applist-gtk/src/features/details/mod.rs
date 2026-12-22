@@ -252,7 +252,7 @@ fn fill_fields(
     }
 
     if let Some(size) = metadata.size_label() {
-        details.add(&row("Installed size", &size));
+        details.add(&row("Size on disk", &size));
     }
 
     if let Some(license) = metadata.license.as_deref() {
@@ -268,7 +268,7 @@ fn fill_fields(
     }
 
     if let Some(installed) = metadata.install_date.as_deref() {
-        details.add(&row("Installed on", installed));
+        details.add(&install_date_row(installed));
     }
 
     details.add(&row(
@@ -370,6 +370,73 @@ fn row(title: &str, subtitle: &str) -> ActionRow {
         .build()
 }
 
+fn install_date_row(raw: &str) -> ActionRow {
+    let formatted = format_install_date(raw);
+    let row = row("Installed on", &formatted);
+
+    if formatted != raw {
+        row.set_tooltip_text(Some(raw));
+    }
+
+    row
+}
+
+/// Renders package-manager install timestamps as `Dec 20, 2026 · 19:48`.
+fn format_install_date(raw: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    let tokens: Vec<&str> = raw.split_whitespace().collect();
+    let Some(month) = tokens.iter().find_map(|token| {
+        MONTHS
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(token))
+            .copied()
+    }) else {
+        return raw.to_string();
+    };
+
+    let Some(time_index) = tokens.iter().position(|token| token.contains(':')) else {
+        return raw.to_string();
+    };
+    let time_parts: Vec<&str> = tokens[time_index].split(':').collect();
+    let Some(hour) = time_parts.first().and_then(|v| v.parse::<u32>().ok()) else {
+        return raw.to_string();
+    };
+    let Some(minute) = time_parts.get(1).and_then(|v| v.parse::<u32>().ok()) else {
+        return raw.to_string();
+    };
+    let meridiem = tokens
+        .get(time_index + 1)
+        .filter(|token| token.eq_ignore_ascii_case("AM") || token.eq_ignore_ascii_case("PM"))
+        .copied();
+    let hour = match meridiem {
+        Some(mark) if mark.eq_ignore_ascii_case("PM") && hour < 12 => hour + 12,
+        Some(mark) if mark.eq_ignore_ascii_case("AM") && hour == 12 => 0,
+        _ => hour,
+    };
+
+    let year = tokens.iter().find_map(|token| {
+        (token.len() == 4)
+            .then(|| token.parse::<u32>().ok())
+            .flatten()
+    });
+    let day = tokens.iter().find_map(|token| {
+        if token.len() > 2 {
+            return None;
+        }
+
+        let value = token.parse::<u32>().ok()?;
+        (1..=31).contains(&value).then_some(value)
+    });
+    let (Some(year), Some(day)) = (year, day) else {
+        return raw.to_string();
+    };
+
+    format!("{month} {day}, {year} · {hour:02}:{minute:02}")
+}
+
 fn website_row(url: &str) -> ActionRow {
     let row = row("Website", url);
     row.set_activatable(true);
@@ -398,6 +465,35 @@ fn key_value_row(key: &str, value: &str) -> ActionRow {
 fn add_optional(advanced: &ExpanderRow, key: &str, value: Option<&str>) {
     if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
         advanced.add_row(&key_value_row(key, value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_install_date;
+
+    #[test]
+    fn formats_pacman_install_dates() {
+        assert_eq!(
+            format_install_date("Sun Dec 20 19:48:09 2026"),
+            "Dec 20, 2026 · 19:48"
+        );
+    }
+
+    #[test]
+    fn formats_rpm_install_dates() {
+        assert_eq!(
+            format_install_date("Sat 20 Dec 2026 07:12:34 PM CET"),
+            "Dec 20, 2026 · 19:12"
+        );
+    }
+
+    #[test]
+    fn keeps_unknown_dates_unchanged() {
+        assert_eq!(
+            format_install_date("2026-12-20T19:48:09Z"),
+            "2026-12-20T19:48:09Z"
+        );
     }
 }
 
