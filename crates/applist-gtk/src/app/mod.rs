@@ -11,6 +11,7 @@ use adw::prelude::*;
 use adw::{
     Application, ApplicationWindow, NavigationPage, NavigationView, ToastOverlay, ViewStack,
 };
+use applist_core::desktop::AppWatcher;
 use async_channel::unbounded;
 use gtk::glib::{MainContext, timeout_add_local_once};
 use gtk::{Box, Builder, Button, Revealer, ScrolledWindow, ToggleButton};
@@ -105,6 +106,20 @@ pub fn activate(app: &Application) {
 
     nav.push(&main_page);
 
+    let watcher = AppWatcher::watch().ok().map(|(watcher, changes)| {
+        let tx = tx.clone();
+
+        std::thread::spawn(move || {
+            while changes.recv().is_ok() {
+                if tx.send_blocking(Msg::ExternalChange).is_err() {
+                    break;
+                }
+            }
+        });
+
+        Rc::new(watcher)
+    });
+
     let ui = Ui {
         state: Rc::new(RefCell::new(State::new())),
         tx,
@@ -124,6 +139,7 @@ pub fn activate(app: &Application) {
         },
         filters: FiltersUi::default(),
         details: DetailsUi::default(),
+        _watcher: watcher,
     };
 
     if let Some(settings) = gtk::Settings::default() {
@@ -337,5 +353,6 @@ fn handle_message(ui: &Ui, message: Msg) {
             refresh_open_details(ui);
             spawn_load(ui);
         }
+        Msg::ExternalChange => spawn_load(ui),
     }
 }

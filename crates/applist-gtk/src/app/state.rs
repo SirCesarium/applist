@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use adw::{ApplicationWindow, NavigationView, ToastOverlay, ViewStack};
 use applist_core::desktop::{
-    AppFilter, AppMetadata, AppOverride, DesktopEntry, DoctorReport, Facet, FacetKind, Health,
-    OwnedFilterIndex, UninstallPlan,
+    AppFilter, AppMetadata, AppOverride, AppWatcher, DesktopEntry, DoctorReport, Facet, FacetKind,
+    Health, OwnedFilterIndex, UninstallPlan,
 };
 use async_channel::Sender;
 use gtk::Box;
@@ -57,6 +57,7 @@ pub enum Msg {
         app_id: String,
         metadata: AppMetadata,
     },
+    ExternalChange,
 }
 
 pub struct Loaded {
@@ -191,6 +192,7 @@ pub struct Ui {
     pub pages: LazyPages,
     pub filters: FiltersUi,
     pub details: DetailsUi,
+    pub(crate) _watcher: Option<Rc<AppWatcher>>,
 }
 
 impl Ui {
