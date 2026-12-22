@@ -7,13 +7,16 @@ use super::diagnose::{Health, diagnose_issues, health_from_issues};
 use super::entry::DesktopEntry;
 use super::menu::menu_hide_reason;
 use super::registry::search;
+use super::size::AppSizes;
 
 mod facets;
+mod sort;
 #[cfg(test)]
 mod tests;
 
 use facets::{EntryFacets, build_facet, is_selected_value};
 pub use facets::{Facet, FacetKind, FacetOption};
+pub use sort::{AppSort, SortKey};
 
 /// Whether an application appears in the menu on the current desktops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -57,6 +60,7 @@ impl MenuStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppFilter {
     pub query: String,
+    sort: Option<AppSort>,
     selections: BTreeMap<FacetKind, Vec<String>>,
 }
 
@@ -103,6 +107,26 @@ impl AppFilter {
     {
         self.select(facet, values);
         self
+    }
+
+    /// Sets the ordering applied to matching applications.
+    pub fn with_sort(mut self, key: SortKey, descending: bool) -> Self {
+        self.sort = Some(AppSort::new(key, descending));
+        self
+    }
+
+    /// Replaces the ordering; `None` keeps the default order.
+    pub fn set_sort(&mut self, sort: Option<AppSort>) {
+        self.sort = sort;
+    }
+
+    pub fn sort(&self) -> Option<AppSort> {
+        self.sort
+    }
+
+    /// Returns whether both filters select the same applications, ignoring ordering.
+    pub fn same_selection(&self, other: &Self) -> bool {
+        self.query == other.query && self.selections == other.selections
     }
 
     /// Replaces the selected values for one facet, ignoring blanks and duplicates.
@@ -167,6 +191,7 @@ pub struct FilterIndex<'a> {
     apps: &'a [DesktopEntry],
     entries: Vec<EntryFacets>,
     by_id: HashMap<String, usize>,
+    sizes: Option<&'a AppSizes>,
 }
 
 impl<'a> FilterIndex<'a> {
@@ -195,7 +220,14 @@ impl<'a> FilterIndex<'a> {
             apps,
             entries,
             by_id,
+            sizes: None,
         }
+    }
+
+    /// Attaches installed sizes used when ordering by size.
+    pub fn with_sizes(mut self, sizes: &'a AppSizes) -> Self {
+        self.sizes = Some(sizes);
+        self
     }
 
     /// Returns matching application indices and the requested facet counts.
@@ -204,7 +236,14 @@ impl<'a> FilterIndex<'a> {
         filter: &AppFilter,
         kinds: &[FacetKind],
     ) -> (Vec<usize>, Vec<Facet>) {
-        filter_indices(self.apps, &self.entries, &self.by_id, filter, kinds)
+        filter_indices(
+            self.apps,
+            &self.entries,
+            &self.by_id,
+            self.sizes,
+            filter,
+            kinds,
+        )
     }
 
     /// Returns matching application indices only.
@@ -236,6 +275,7 @@ pub struct OwnedFilterIndex {
     apps: Arc<Vec<DesktopEntry>>,
     entries: Vec<EntryFacets>,
     by_id: HashMap<String, usize>,
+    sizes: Option<Arc<AppSizes>>,
 }
 
 impl OwnedFilterIndex {
@@ -262,7 +302,14 @@ impl OwnedFilterIndex {
             apps,
             entries,
             by_id,
+            sizes: None,
         }
+    }
+
+    /// Attaches installed sizes used when ordering by size.
+    pub fn with_sizes(mut self, sizes: Arc<AppSizes>) -> Self {
+        self.sizes = Some(sizes);
+        self
     }
 
     /// Application data backing this index.
@@ -276,7 +323,14 @@ impl OwnedFilterIndex {
         filter: &AppFilter,
         kinds: &[FacetKind],
     ) -> (Vec<usize>, Vec<Facet>) {
-        filter_indices(&self.apps, &self.entries, &self.by_id, filter, kinds)
+        filter_indices(
+            &self.apps,
+            &self.entries,
+            &self.by_id,
+            self.sizes.as_deref(),
+            filter,
+            kinds,
+        )
     }
 
     /// Returns matching application indices only.
@@ -294,6 +348,7 @@ fn filter_indices(
     apps: &[DesktopEntry],
     entries: &[EntryFacets],
     by_id: &HashMap<String, usize>,
+    sizes: Option<&AppSizes>,
     filter: &AppFilter,
     kinds: &[FacetKind],
 ) -> (Vec<usize>, Vec<Facet>) {
@@ -306,11 +361,16 @@ fn filter_indices(
             .filter_map(|entry| by_id.get(entry.id.as_str()).copied())
             .collect()
     };
-    let matched: Vec<usize> = base
+    let mut matched: Vec<usize> = base
         .iter()
         .copied()
         .filter(|&index| entries[index].matches(filter))
         .collect();
+
+    if let Some(sort) = filter.sort {
+        sort::sort_indices(apps, entries, sizes, &mut matched, sort);
+    }
+
     let facets = if kinds.is_empty() {
         Vec::new()
     } else {
@@ -347,12 +407,29 @@ pub fn filter_apps<'a>(
     desktops: &[String],
     filter: &AppFilter,
 ) -> FilterResult<'a> {
-    let health: Vec<Health> = apps
-        .iter()
-        .map(|entry| health_from_issues(&diagnose_issues(entry, desktops)))
-        .collect();
+    let health = computed_health(apps, desktops);
 
     FilterIndex::new(apps, desktops, &health).filter(filter)
+}
+
+/// Like [`filter_apps`], but orders by size using precomputed installed sizes.
+pub fn filter_apps_with_sizes<'a>(
+    apps: &'a [DesktopEntry],
+    desktops: &[String],
+    filter: &AppFilter,
+    sizes: &'a AppSizes,
+) -> FilterResult<'a> {
+    let health = computed_health(apps, desktops);
+
+    FilterIndex::new(apps, desktops, &health)
+        .with_sizes(sizes)
+        .filter(filter)
+}
+
+fn computed_health(apps: &[DesktopEntry], desktops: &[String]) -> Vec<Health> {
+    apps.iter()
+        .map(|entry| health_from_issues(&diagnose_issues(entry, desktops)))
+        .collect()
 }
 
 /// Like [`filter_apps`], but reuses precomputed per-application health.

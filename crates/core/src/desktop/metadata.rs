@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -52,7 +52,7 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-fn parse_size(text: &str) -> Option<u64> {
+pub(super) fn parse_size(text: &str) -> Option<u64> {
     let trimmed = text.trim();
     let split = trimmed
         .find(|ch: char| !ch.is_ascii_digit() && ch != '.' && ch != ',')
@@ -245,24 +245,40 @@ fn xbps_metadata(package: &str) -> AppMetadata {
     }
 }
 
-fn portage_metadata(package: &str) -> AppMetadata {
-    let Some((category, name)) = package.split_once('/') else {
-        return AppMetadata::default();
-    };
+fn portage_package_dir(package: &str) -> Option<(PathBuf, String)> {
+    let (category, name) = package.split_once('/')?;
     let root = Path::new("/var/db/pkg").join(category);
     let prefix = format!("{name}-");
-    let Ok(entries) = fs::read_dir(&root) else {
-        return AppMetadata::default();
-    };
-    let Some(dir) = entries
+    let entries = fs::read_dir(&root).ok()?;
+    let dir = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .find(|path| {
             path.file_name()
                 .and_then(|value| value.to_str())
                 .is_some_and(|value| value.starts_with(&prefix))
-        })
-    else {
+        })?;
+    let version = dir
+        .file_name()
+        .and_then(|value| value.to_str())
+        .and_then(|value| value.strip_prefix(&prefix))?
+        .to_string();
+
+    Some((dir, version))
+}
+
+pub(super) fn portage_size(package: &str) -> Option<u64> {
+    let (dir, _) = portage_package_dir(package)?;
+
+    fs::read_to_string(dir.join("SIZE"))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+fn portage_metadata(package: &str) -> AppMetadata {
+    let Some((dir, version)) = portage_package_dir(package) else {
         return AppMetadata::default();
     };
     let read = |file: &str| {
@@ -270,14 +286,9 @@ fn portage_metadata(package: &str) -> AppMetadata {
             .ok()
             .and_then(|v| clean(&v))
     };
-    let version = dir
-        .file_name()
-        .and_then(|value| value.to_str())
-        .and_then(|value| value.strip_prefix(&prefix))
-        .map(str::to_string);
 
     AppMetadata {
-        version,
+        version: Some(version),
         size_bytes: read("SIZE").and_then(|value| value.parse().ok()),
         license: read("LICENSE"),
         homepage: read("HOMEPAGE"),
@@ -303,27 +314,28 @@ fn nix_metadata(path: &Path) -> AppMetadata {
     }
 }
 
-fn local_metadata(app: &DesktopEntry) -> AppMetadata {
+pub(super) fn local_size(app: &DesktopEntry) -> Option<u64> {
     if app.kind != "appimage" {
-        return AppMetadata::default();
+        return None;
     }
 
-    let size_bytes = app
-        .exec
+    app.exec
         .as_deref()
         .and_then(exec_program)
         .and_then(|program| fs::metadata(program).ok())
         .filter(|metadata| metadata.is_file())
-        .map(|metadata| metadata.len());
+        .map(|metadata| metadata.len())
+}
 
+fn local_metadata(app: &DesktopEntry) -> AppMetadata {
     AppMetadata {
-        size_bytes,
+        size_bytes: local_size(app),
         ..AppMetadata::default()
     }
 }
 
 impl PackageManager {
-    fn describe(self, package: &str, path: &Path) -> AppMetadata {
+    pub(super) fn describe(self, package: &str, path: &Path) -> AppMetadata {
         match self {
             PackageManager::Pacman => pacman_metadata(package),
             PackageManager::Apt => apt_metadata(package),

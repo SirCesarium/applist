@@ -13,6 +13,7 @@ pub mod package;
 pub mod parser;
 mod process;
 pub mod registry;
+pub mod size;
 pub mod source;
 pub mod uninstall;
 pub mod visibility;
@@ -28,8 +29,8 @@ pub use discovery::{
 };
 pub use entry::{APP_ID, DesktopEntry};
 pub use filter::{
-    AppFilter, Facet, FacetKind, FacetOption, FilterIndex, FilterResult, MenuStatus,
-    OwnedFilterIndex, filter_apps, filter_apps_with_health,
+    AppFilter, AppSort, Facet, FacetKind, FacetOption, FilterIndex, FilterResult, MenuStatus,
+    OwnedFilterIndex, SortKey, filter_apps, filter_apps_with_health, filter_apps_with_sizes,
 };
 pub use icon::{
     IconCache, IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon,
@@ -50,6 +51,7 @@ pub use overrides::{
 pub use package::{package_for_path, resolve_packages};
 pub use parser::parse_desktop_entry;
 pub use registry::{AppRegistry, LookupError, RegistryWatcher};
+pub use size::{AppSizes, app_sizes};
 pub use source::{PackageManager, Source, source_for_path};
 pub use uninstall::{
     CommandRunner, ElevatedCommand, ElevationKind, ElevationPolicy, ExecutionReport, ProcessStatus,

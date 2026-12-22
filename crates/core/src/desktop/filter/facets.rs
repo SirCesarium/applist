@@ -95,12 +95,12 @@ impl TryExecState {
 }
 
 pub(super) struct EntryFacets {
-    source: String,
-    kind: String,
-    type_value: String,
-    status: MenuStatus,
+    pub(super) source: String,
+    pub(super) kind: String,
+    pub(super) type_value: String,
+    pub(super) status: MenuStatus,
     try_exec: TryExecState,
-    health: Health,
+    pub(super) health: Health,
     has_only_show_in: bool,
     has_not_show_in: bool,
     has_overrides: bool,

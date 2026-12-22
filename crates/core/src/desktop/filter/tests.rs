@@ -5,7 +5,7 @@ use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    AppFilter, FacetKind, FacetOption, FilterIndex, FilterResult, Health, MenuStatus,
+    AppFilter, FacetKind, FacetOption, FilterIndex, FilterResult, Health, MenuStatus, SortKey,
     filter_apps,
 };
 use crate::desktop::DesktopEntry;
@@ -424,6 +424,132 @@ fn filter_index_uses_supplied_health_without_diagnostics() {
     assert_eq!(indices, [1]);
     assert_eq!(facets[0].options[1].count, 1);
     assert!(facets[0].options[1].selected);
+}
+
+#[test]
+fn sorts_by_text_keys_in_both_directions() {
+    let mut nameless = entry("zeta", "Zeta", "apt", "native");
+    nameless.name = None;
+
+    let apps = vec![
+        entry("vim", "Vim", "apt", "native"),
+        nameless,
+        entry("org.gimp.GIMP", "gimp", "flatpak", "flatpak"),
+        entry("firefox", "Firefox", "pacman", "native"),
+    ];
+
+    let by_name = filter_apps(
+        &apps,
+        &[],
+        &AppFilter::new().with_sort(SortKey::Name, false),
+    );
+    assert_eq!(ids(&by_name), ["firefox", "org.gimp.GIMP", "vim", "zeta"]);
+
+    let descending = AppFilter::new().with_sort(SortKey::Name, true);
+    let by_name_desc = filter_apps(&apps, &[], &descending);
+    assert_eq!(
+        ids(&by_name_desc),
+        ["vim", "org.gimp.GIMP", "firefox", "zeta"]
+    );
+
+    let by_id = filter_apps(&apps, &[], &AppFilter::new().with_sort(SortKey::Id, false));
+    assert_eq!(ids(&by_id), ["firefox", "org.gimp.GIMP", "vim", "zeta"]);
+
+    let by_source = filter_apps(
+        &apps,
+        &[],
+        &AppFilter::new().with_sort(SortKey::Source, false),
+    );
+    assert_eq!(ids(&by_source), ["vim", "zeta", "org.gimp.GIMP", "firefox"]);
+
+    let by_kind = filter_apps(
+        &apps,
+        &[],
+        &AppFilter::new().with_sort(SortKey::Kind, false),
+    );
+    assert_eq!(ids(&by_kind), ["org.gimp.GIMP", "firefox", "vim", "zeta"]);
+}
+
+#[test]
+fn sorts_by_status_health_and_derived_type() {
+    let mut hidden = entry("a", "Alpha", "apt", "native");
+    hidden.is_hidden = true;
+
+    let apps = vec![
+        entry("b", "Beta", "flatpak", "flatpak"),
+        hidden,
+        entry("c", "Gamma", "local", "appimage"),
+        entry("d", "Delta", "apt", "native"),
+    ];
+    let health = [Health::Ok, Health::Error, Health::Warning, Health::Ok];
+    let index = FilterIndex::new(&apps, &[], &health);
+
+    let by_status = index.filter(&AppFilter::new().with_sort(SortKey::Status, false));
+    assert_eq!(ids(&by_status), ["b", "c", "d", "a"]);
+
+    let status_desc = AppFilter::new().with_sort(SortKey::Status, true);
+    let by_status_desc = index.filter(&status_desc);
+    assert_eq!(ids(&by_status_desc), ["a", "b", "c", "d"]);
+
+    let by_health = index.filter(&AppFilter::new().with_sort(SortKey::Health, false));
+    assert_eq!(ids(&by_health), ["b", "d", "c", "a"]);
+
+    let health_desc = AppFilter::new().with_sort(SortKey::Health, true);
+    let by_health_desc = index.filter(&health_desc);
+    assert_eq!(ids(&by_health_desc), ["a", "c", "b", "d"]);
+
+    let by_type = index.filter(&AppFilter::new().with_sort(SortKey::Type, false));
+    assert_eq!(ids(&by_type), ["c", "a", "d", "b"]);
+
+    let type_desc = AppFilter::new().with_sort(SortKey::Type, true);
+    let by_type_desc = index.filter(&type_desc);
+    assert_eq!(ids(&by_type_desc), ["b", "a", "d", "c"]);
+}
+
+#[test]
+fn sorts_by_size_keeping_missing_values_last() {
+    let apps = vec![
+        entry("small", "Small", "apt", "native"),
+        entry("unknown", "Unknown", "snap", "snap"),
+        entry("large", "Large", "pacman", "native"),
+        entry("medium", "Medium", "flatpak", "flatpak"),
+    ];
+    let health = vec![Health::Ok; apps.len()];
+    let sizes = [
+        ("small".to_string(), 10),
+        ("large".to_string(), 300),
+        ("medium".to_string(), 100),
+    ]
+    .into_iter()
+    .collect();
+    let index = FilterIndex::new(&apps, &[], &health).with_sizes(&sizes);
+
+    let ascending = index.filter(&AppFilter::new().with_sort(SortKey::Size, false));
+    assert_eq!(ids(&ascending), ["small", "medium", "large", "unknown"]);
+
+    let descending = index.filter(&AppFilter::new().with_sort(SortKey::Size, true));
+    assert_eq!(ids(&descending), ["large", "medium", "small", "unknown"]);
+}
+
+#[test]
+fn sorting_preserves_facet_counts_and_selection_equality() {
+    let apps = sample();
+    let filter = AppFilter::new()
+        .with_sources(["flatpak"])
+        .with_sort(SortKey::Name, true);
+    let result = filter_apps(&apps, &[], &filter);
+
+    assert_eq!(
+        ids(&result),
+        ["org.kde.krita", "org.gimp.GIMP", "org.example.Calculator"]
+    );
+    assert_eq!(option_count(&result, FacetKind::Source, "flatpak"), Some(3));
+    assert_eq!(option_count(&result, FacetKind::Source, "apt"), Some(2));
+
+    let plain = AppFilter::new().with_sources(["flatpak"]);
+    assert!(plain.same_selection(&filter));
+    assert!(!plain.same_selection(&AppFilter::new()));
+    assert!(!filter.is_empty());
 }
 
 #[test]
