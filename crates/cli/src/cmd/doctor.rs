@@ -1,3 +1,5 @@
+use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 
 use applist_core::desktop::{
@@ -62,6 +64,18 @@ pub struct Why {
     query: String,
 }
 
+fn read_applist_mode(path: &Path) -> Option<String> {
+    let content = fs::read_to_string(path).ok()?;
+
+    content.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+
+        (key.trim() == "X-APPLIST")
+            .then(|| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
+}
+
 fn style_issue(issue: &applist_core::desktop::Issue) -> String {
     let mut message = format!(
         "{} {}: {}",
@@ -118,6 +132,39 @@ impl Doctor {
                 apps.len(),
                 report.orphan_overrides.len()
             );
+
+            let masked: Vec<_> = report
+                .diagnoses
+                .iter()
+                .filter(|diagnosis| {
+                    diagnosis
+                        .issues
+                        .iter()
+                        .any(|issue| issue.code == "masked-entry")
+                })
+                .collect();
+
+            if !masked.is_empty() {
+                let masked_files: usize = masked.iter().map(|d| d.app.overrides.len()).sum();
+
+                println!(
+                    "masked entries: {} (higher-priority files hiding {masked_files} lower entries; use `applist why <id>` for details)",
+                    masked.len()
+                );
+
+                for diagnosis in &masked {
+                    let name = diagnosis.app.name.as_deref().unwrap_or("Unnamed");
+
+                    for path in &diagnosis.app.overrides {
+                        println!(
+                            "  {} {} masks {}",
+                            style(name).bold(),
+                            style(format!("[{}]", diagnosis.app.id)).cyan(),
+                            style(path.display()).dim()
+                        );
+                    }
+                }
+            }
 
             for diagnosis in &report.diagnoses {
                 let issues: Vec<_> = diagnosis
@@ -235,10 +282,11 @@ impl Why {
         let desktops = current_desktops();
         let diagnosis = diagnose_app(&app, &desktops);
         let icon_path = app.icon.as_deref().and_then(resolve_icon);
+        let applist_mode = read_applist_mode(&app.path);
 
         println!("Name:       {}", app.name.as_deref().unwrap_or("Unnamed"));
         println!("ID:         {}", app.id);
-        println!("Path:       {}", app.path.display());
+        println!("Path:       {} (active)", app.path.display());
         println!("Source:     {}/{}", app.source, app.kind);
         println!(
             "In menu:    {}",
@@ -258,8 +306,18 @@ impl Why {
                 .unwrap_or_else(|| "not found".to_string())
         );
 
+        if let Some(mode) = &applist_mode {
+            println!("Override:   applist-managed (X-APPLIST={mode})");
+        }
+
         if !app.overrides.is_empty() {
-            println!("Overrides:");
+            let shadow = if applist_mode.is_some() {
+                "applist override"
+            } else {
+                "external higher-priority entry"
+            };
+
+            println!("Shadowing:  {shadow} at {} masks:", app.path.display());
 
             for path in &app.overrides {
                 println!("  {}", path.display());
