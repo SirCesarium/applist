@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use freedesktop_icons::lookup;
 use image::ImageReader;
@@ -11,11 +12,49 @@ use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Resolvers, Tree};
 
 const SIZES: [u16; 7] = [256, 128, 64, 48, 32, 24, 16];
+const MAX_ICON_CACHE_ENTRIES: usize = 1024;
 
-fn current_theme() -> &'static str {
-    static THEME: OnceLock<String> = OnceLock::new();
+type FileStamp = (Option<SystemTime>, u64);
 
-    THEME.get_or_init(resolve_active_theme)
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+
+    Some((metadata.modified().ok(), metadata.len()))
+}
+
+fn theme_cache() -> &'static Mutex<Option<String>> {
+    static THEME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+    THEME.get_or_init(|| Mutex::new(None))
+}
+
+fn current_theme() -> String {
+    let mut cached = theme_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    if let Some(theme) = cached.as_ref() {
+        return theme.clone();
+    }
+
+    let theme = resolve_active_theme();
+    *cached = Some(theme.clone());
+
+    theme
+}
+
+/// Clears resolved and decoded icon caches and re-resolves the icon theme on next use.
+pub fn clear_icon_caches() {
+    icon_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+
+    let mut cached = theme_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    *cached = None;
 }
 
 /// Reads the icon theme from GTK configuration, gsettings and finally falls back to hicolor.
@@ -116,13 +155,21 @@ pub fn resolve_raster_icon(icon: &str) -> Option<PathBuf> {
     resolve_icon_cached(icon, true)
 }
 
-fn icon_cache() -> &'static Mutex<HashMap<(String, bool), Option<PathBuf>>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, bool), Option<PathBuf>>>> = OnceLock::new();
+#[derive(Debug, Clone)]
+struct CachedIconPath {
+    theme: String,
+    path: PathBuf,
+    stamp: FileStamp,
+}
+
+fn icon_cache() -> &'static Mutex<HashMap<(String, bool), CachedIconPath>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, bool), CachedIconPath>>> = OnceLock::new();
 
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn resolve_icon_cached(icon: &str, raster_only: bool) -> Option<PathBuf> {
+    let theme = current_theme();
     let key = (icon.to_string(), raster_only);
 
     {
@@ -130,42 +177,62 @@ fn resolve_icon_cached(icon: &str, raster_only: bool) -> Option<PathBuf> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        if let Some(cached) = cache.get(&key) {
-            return cached.clone();
+        if let Some(cached) = cache.get(&key)
+            && cached.theme == theme
+            && file_stamp(&cached.path) == Some(cached.stamp)
+        {
+            return Some(cached.path.clone());
         }
     }
 
     let resolved = if raster_only {
-        resolve_raster_icon_uncached(icon)
+        resolve_raster_icon_uncached(icon, &theme)
     } else {
-        resolve_icon_uncached(icon)
+        resolve_icon_uncached(icon, &theme)
     };
+    let Some(path) = resolved else {
+        if let Ok(mut cache) = icon_cache().lock() {
+            // Negative results are not cached so new icons from packages or
+            // themes are picked up without restarting the process.
+            cache.remove(&key);
+        }
 
-    {
-        let mut cache = icon_cache()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        return None;
+    };
+    let stamp = file_stamp(&path)?;
 
-        cache.insert(key, resolved.clone());
+    if let Ok(mut cache) = icon_cache().lock() {
+        cache.retain(|_, cached| cached.theme == theme);
+
+        if cache.len() >= MAX_ICON_CACHE_ENTRIES {
+            cache.clear();
+        }
+
+        cache.insert(
+            key,
+            CachedIconPath {
+                theme,
+                path: path.clone(),
+                stamp,
+            },
+        );
     }
 
-    resolved
+    Some(path)
 }
 
-fn resolve_icon_uncached(icon: &str) -> Option<PathBuf> {
+fn resolve_icon_uncached(icon: &str, theme: &str) -> Option<PathBuf> {
     let direct = Path::new(icon);
     if direct.is_absolute() {
         return direct.is_file().then(|| direct.to_path_buf());
     }
 
-    let theme = current_theme();
-
     lookup_by_size(icon, theme, false)
         .or_else(|| lookup(icon).with_theme(theme).with_cache().find())
 }
 
-fn resolve_raster_icon_uncached(icon: &str) -> Option<PathBuf> {
-    let resolved = resolve_icon_uncached(icon)?;
+fn resolve_raster_icon_uncached(icon: &str, theme: &str) -> Option<PathBuf> {
+    let resolved = resolve_icon_uncached(icon, theme)?;
 
     if is_raster_image(&resolved) {
         return Some(resolved);
@@ -174,8 +241,6 @@ fn resolve_raster_icon_uncached(icon: &str) -> Option<PathBuf> {
     if Path::new(icon).is_absolute() {
         return Some(resolved);
     }
-
-    let theme = current_theme();
 
     lookup_by_size(icon, theme, true).or(Some(resolved))
 }
@@ -249,10 +314,16 @@ pub fn load_icon(icon: &str, max_size: u32) -> Option<IconImage> {
     load_icon_file(&path, max_size)
 }
 
+#[derive(Debug)]
+struct CachedDecodedIcon {
+    stamp: FileStamp,
+    image: Arc<IconImage>,
+}
+
 /// Thread-safe cache of decoded RGBA icons keyed by file path and target size.
 #[derive(Debug, Default)]
 pub struct IconCache {
-    entries: Mutex<HashMap<(PathBuf, u32), Arc<IconImage>>>,
+    entries: Mutex<HashMap<(PathBuf, u32), CachedDecodedIcon>>,
 }
 
 impl IconCache {
@@ -271,17 +342,29 @@ impl IconCache {
     pub fn load_file(&self, path: &Path, max_size: u32) -> Option<Arc<IconImage>> {
         let max_size = max_size.max(1);
         let key = (path.to_path_buf(), max_size);
+        let stamp = file_stamp(path)?;
 
-        if let Ok(entries) = self.entries.lock() {
-            if let Some(cached) = entries.get(&key) {
-                return Some(cached.clone());
-            }
+        if let Ok(entries) = self.entries.lock()
+            && let Some(cached) = entries.get(&key)
+            && cached.stamp == stamp
+        {
+            return Some(cached.image.clone());
         }
 
         let image = Arc::new(load_icon_file(path, max_size)?);
 
         if let Ok(mut entries) = self.entries.lock() {
-            entries.insert(key, image.clone());
+            if entries.len() >= MAX_ICON_CACHE_ENTRIES {
+                entries.clear();
+            }
+
+            entries.insert(
+                key,
+                CachedDecodedIcon {
+                    stamp,
+                    image: image.clone(),
+                },
+            );
         }
 
         Some(image)
@@ -390,6 +473,32 @@ mod tests {
         assert_eq!(icon.height, 16);
         assert_eq!(icon.rgba.len(), 32 * 16 * 4);
         assert!(icon.rgba[..4][3] > 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reloads_decoded_icon_when_file_changes() {
+        use std::time::Duration;
+
+        let dir = temp_dir();
+        let path = dir.join("icon.png");
+        let red = RgbaImage::from_pixel(16, 16, Rgba([255, 0, 0, 255]));
+        DynamicImage::ImageRgba8(red).save(&path).unwrap();
+
+        let cache = IconCache::new();
+        let first = cache.load_file(&path, 16).unwrap();
+
+        assert_eq!(&first.rgba[..4], &[255, 0, 0, 255]);
+
+        std::thread::sleep(Duration::from_millis(10));
+        let blue = RgbaImage::from_pixel(16, 16, Rgba([0, 0, 255, 255]));
+        DynamicImage::ImageRgba8(blue).save(&path).unwrap();
+
+        let second = cache.load_file(&path, 16).unwrap();
+
+        assert_eq!(&second.rgba[..4], &[0, 0, 255, 255]);
+        assert!(!std::sync::Arc::ptr_eq(&first, &second));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -6,7 +6,7 @@ mod rows;
 mod skeletons;
 
 pub use cards::{OverviewCard, app_card, empty_applications_card, overview_card};
-pub(crate) use common::predecode_icons;
+pub(crate) use common::{clear_icon_caches, predecode_icons};
 pub use common::{apply_named_icon, clear_box, clear_grid};
 pub use format::app_display_name;
 pub(crate) use list::{boxed_factory, replace_items};

@@ -33,8 +33,8 @@ pub use filter::{
     OwnedFilterIndex, SortKey, filter_apps, filter_apps_with_health, filter_apps_with_sizes,
 };
 pub use icon::{
-    IconCache, IconImage, is_raster_image, load_icon, load_icon_file, resolve_icon,
-    resolve_raster_icon,
+    IconCache, IconImage, clear_icon_caches, is_raster_image, load_icon, load_icon_file,
+    resolve_icon, resolve_raster_icon,
 };
 pub use kind::{kind_description, kind_for, kind_label};
 pub use launch::{

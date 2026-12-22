@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use crate::app::Ui;
 use adw::prelude::*;
@@ -59,8 +60,30 @@ pub fn apply_named_icon(image: &Image, icon_name: &str, size: i32) {
     image.set_paintable(Some(&paintable));
 }
 
-type TextureCache = HashMap<(PathBuf, u32), Option<gdk::Texture>>;
-type RawIconCache = HashMap<(PathBuf, u32), Option<IconImage>>;
+const MAX_ICON_CACHE_ENTRIES: usize = 1024;
+
+type FileStamp = (Option<SystemTime>, u64);
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+
+    Some((metadata.modified().ok(), metadata.len()))
+}
+
+#[derive(Clone)]
+struct CachedTexture {
+    stamp: FileStamp,
+    texture: Option<gdk::Texture>,
+}
+
+#[derive(Clone)]
+struct CachedRawIcon {
+    stamp: FileStamp,
+    icon: Option<IconImage>,
+}
+
+type TextureCache = HashMap<(PathBuf, u32), CachedTexture>;
+type RawIconCache = HashMap<(PathBuf, u32), CachedRawIcon>;
 
 fn texture_cache() -> &'static Mutex<TextureCache> {
     static CACHE: OnceLock<Mutex<TextureCache>> = OnceLock::new();
@@ -72,6 +95,27 @@ fn raw_icon_cache() -> &'static Mutex<RawIconCache> {
     static CACHE: OnceLock<Mutex<RawIconCache>> = OnceLock::new();
 
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Drops decoded icon bitmaps so a theme or file change is picked up on next render.
+pub fn clear_icon_caches() {
+    raw_icon_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+
+    texture_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
+fn insert_cached<K: Eq + std::hash::Hash, V>(cache: &mut HashMap<K, V>, key: K, value: V) {
+    if cache.len() >= MAX_ICON_CACHE_ENTRIES {
+        cache.clear();
+    }
+
+    cache.insert(key, value);
 }
 
 fn normalized_icon_size(size: u32) -> u32 {
@@ -90,7 +134,15 @@ pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
         paths
             .into_iter()
             .filter(|path| seen.insert(path.clone()))
-            .filter(|path| !cache.contains_key(&(path.clone(), size)))
+            .filter(|path| {
+                let Some(stamp) = file_stamp(path) else {
+                    return false;
+                };
+
+                !cache
+                    .get(&(path.clone(), size))
+                    .is_some_and(|cached| cached.stamp == stamp)
+            })
             .collect()
     };
 
@@ -105,12 +157,19 @@ pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
         .min(missing.len());
     let decode_chunk = |chunk: &[PathBuf]| {
         for path in chunk {
+            let Some(stamp) = file_stamp(path) else {
+                continue;
+            };
             let icon = load_icon_file(path, size);
             let mut cache = raw_icon_cache()
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-            cache.insert((path.clone(), size), icon);
+            insert_cached(
+                &mut cache,
+                (path.clone(), size),
+                CachedRawIcon { stamp, icon },
+            );
         }
     };
 
@@ -130,17 +189,26 @@ pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
 
 fn raw_icon(path: &Path, size: u32) -> Option<IconImage> {
     let key = (path.to_path_buf(), size);
+    let stamp = file_stamp(path)?;
 
     if let Ok(cache) = raw_icon_cache().lock()
         && let Some(cached) = cache.get(&key)
+        && cached.stamp == stamp
     {
-        return cached.clone();
+        return cached.icon.clone();
     }
 
     let icon = load_icon_file(path, size);
 
     if let Ok(mut cache) = raw_icon_cache().lock() {
-        cache.insert(key, icon.clone());
+        insert_cached(
+            &mut cache,
+            key,
+            CachedRawIcon {
+                stamp,
+                icon: icon.clone(),
+            },
+        );
     }
 
     icon
@@ -149,11 +217,13 @@ fn raw_icon(path: &Path, size: u32) -> Option<IconImage> {
 fn scaled_texture(path: &Path, size: u32) -> Option<gdk::Texture> {
     let size = normalized_icon_size(size);
     let key = (path.to_path_buf(), size);
+    let stamp = file_stamp(path)?;
 
     if let Ok(cache) = texture_cache().lock()
         && let Some(cached) = cache.get(&key)
+        && cached.stamp == stamp
     {
-        return cached.clone();
+        return cached.texture.clone();
     }
 
     let texture = raw_icon(path, size).map(|icon| {
@@ -170,7 +240,14 @@ fn scaled_texture(path: &Path, size: u32) -> Option<gdk::Texture> {
     });
 
     if let Ok(mut cache) = texture_cache().lock() {
-        cache.insert(key, texture.clone());
+        insert_cached(
+            &mut cache,
+            key,
+            CachedTexture {
+                stamp,
+                texture: texture.clone(),
+            },
+        );
     }
 
     texture

@@ -126,6 +126,16 @@ pub fn activate(app: &Application) {
         details: DetailsUi::default(),
     };
 
+    if let Some(settings) = gtk::Settings::default() {
+        let ui_theme = ui.clone();
+
+        settings.connect_notify_local(Some("gtk-icon-theme-name"), move |_, _| {
+            crate::widgets::clear_icon_caches();
+            applist_core::desktop::clear_icon_caches();
+            spawn_load(&ui_theme);
+        });
+    }
+
     connect_header(&ui, &search_button, &overview_view_all, &overview_doctor);
     connect_menu(app, &ui);
 
