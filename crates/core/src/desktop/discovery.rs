@@ -19,6 +19,7 @@ use super::parser::parse_desktop_entry_content;
 use super::source::Source;
 
 const DISCOVERY_CACHE_VERSION: u32 = 1;
+const PACKAGE_RETRY_TTL: Duration = Duration::from_secs(300);
 
 pub(super) fn home_dir() -> Option<PathBuf> {
     static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -453,8 +454,21 @@ struct CachedPackage {
     package: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FailedPackage {
+    source: Source,
+    modified: SystemTime,
+    checked: SystemTime,
+}
+
 fn package_cache() -> &'static Mutex<HashMap<PathBuf, CachedPackage>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedPackage>>> = OnceLock::new();
+
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn failed_package_cache() -> &'static Mutex<HashMap<PathBuf, FailedPackage>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, FailedPackage>>> = OnceLock::new();
 
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -467,7 +481,18 @@ fn modified_time(path: &Path) -> Option<SystemTime> {
 
 fn resolve_packages_cached_with<F>(
     items: &[(PathBuf, Source)],
+    resolve: F,
+) -> HashMap<PathBuf, String>
+where
+    F: FnMut(&[(PathBuf, Source)]) -> HashMap<PathBuf, String>,
+{
+    resolve_packages_cached_at(items, resolve, SystemTime::now())
+}
+
+fn resolve_packages_cached_at<F>(
+    items: &[(PathBuf, Source)],
     mut resolve: F,
+    now: SystemTime,
 ) -> HashMap<PathBuf, String>
 where
     F: FnMut(&[(PathBuf, Source)]) -> HashMap<PathBuf, String>,
@@ -479,9 +504,13 @@ where
         let mut cache = package_cache()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut failed = failed_package_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let cached_len = cache.len();
 
         cache.retain(|path, _| path.exists());
+        failed.retain(|path, _| path.exists());
 
         if cache.len() != cached_len {
             mark_cache_dirty();
@@ -490,6 +519,7 @@ where
         for (path, source) in items {
             let Some(modified) = modified_time(path) else {
                 cache.remove(path);
+                failed.remove(path);
                 continue;
             };
 
@@ -497,7 +527,19 @@ where
                 Some(cached) if cached.source == *source && cached.modified == modified => {
                     resolved.insert(path.clone(), cached.package.clone());
                 }
-                _ => missing.push((path.clone(), *source, modified)),
+                _ => {
+                    let recently_failed = failed.get(path).is_some_and(|entry| {
+                        entry.source == *source
+                            && entry.modified == modified
+                            && now
+                                .duration_since(entry.checked)
+                                .is_ok_and(|age| age < PACKAGE_RETRY_TTL)
+                    });
+
+                    if !recently_failed {
+                        missing.push((path.clone(), *source, modified));
+                    }
+                }
             }
         }
     }
@@ -515,12 +557,23 @@ where
     let mut cache = package_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut failed = failed_package_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
 
     for (path, source, before) in &missing {
         // Only successful lookups are cached: a package manager that was
-        // temporarily missing must be retried on the next discovery pass.
+        // temporarily missing must be retried after the negative TTL.
         let Some(package) = queried.get(path) else {
             cache.remove(path);
+            failed.insert(
+                path.clone(),
+                FailedPackage {
+                    source: *source,
+                    modified: *before,
+                    checked: now,
+                },
+            );
             continue;
         };
 
@@ -530,11 +583,13 @@ where
         // old contents, so caching it under the new mtime would go stale.
         let Some(after) = modified_time(path) else {
             cache.remove(path);
+            failed.remove(path);
             continue;
         };
 
         if &after != before {
             cache.remove(path);
+            failed.remove(path);
             continue;
         }
 
@@ -546,6 +601,7 @@ where
                 package: package.clone(),
             },
         );
+        failed.remove(path);
         mark_cache_dirty();
     }
 
@@ -570,12 +626,12 @@ fn finalize_entries(mut entries: Vec<DesktopEntry>) -> Vec<DesktopEntry> {
     entries
 }
 
-fn scan_applications() -> Vec<DesktopEntry> {
+fn scan_dirs(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
     let mut seen_ids: HashMap<String, Option<usize>> = HashMap::new();
     let mut apps: Vec<DesktopEntry> = Vec::new();
 
-    for dir in search_dirs() {
-        for (id, path) in files_with_ids(&dir) {
+    for dir in dirs {
+        for (id, path) in files_with_ids(dir) {
             let file = cached_entry(&path);
 
             if matches!(file, CachedFile::Shim) {
@@ -604,6 +660,10 @@ fn scan_applications() -> Vec<DesktopEntry> {
     }
 
     apps
+}
+
+fn scan_applications() -> Vec<DesktopEntry> {
+    scan_dirs(&search_dirs())
 }
 
 /// Scans XDG and well-known application directories without querying packages.
@@ -654,6 +714,15 @@ pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
             _ => None,
         })
         .collect();
+
+    finalize_entries(apps)
+}
+
+/// Scans the given directories in priority order, recording shadowed files on the winner.
+///
+/// Package names are resolved for the winning entries using the normal package lookup.
+pub fn applications_in_dirs(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
+    let apps = scan_dirs(dirs);
 
     finalize_entries(apps)
 }
@@ -716,6 +785,10 @@ mod tests {
 
     #[test]
     fn retries_entries_that_initially_had_no_package() {
+        use std::time::Duration;
+
+        use super::{PACKAGE_RETRY_TTL, resolve_packages_cached_at};
+
         let dir = temp_dir();
         let path = dir.join("demo.desktop");
         fs::write(&path, "[Desktop Entry]\nType=Application\nExec=true\n").unwrap();
@@ -734,11 +807,22 @@ mod tests {
                     .collect()
             }
         };
+        let start = SystemTime::now();
 
-        let first = resolve_packages_cached_with(&items, &mut resolve);
-        let second = resolve_packages_cached_with(&items, &mut resolve);
+        let first = resolve_packages_cached_at(&items, &mut resolve, start);
+        let cached =
+            resolve_packages_cached_at(&items, &mut resolve, start + Duration::from_secs(60));
 
         assert!(first.is_empty());
+        assert!(cached.is_empty());
+        assert_eq!(calls.get(), 1);
+
+        let second = resolve_packages_cached_at(
+            &items,
+            &mut resolve,
+            start + PACKAGE_RETRY_TTL + Duration::from_secs(1),
+        );
+
         assert_eq!(second.get(Path::new(&path)), Some(&"demo-pkg".to_string()));
         assert_eq!(calls.get(), 2);
 
@@ -771,6 +855,11 @@ mod tests {
         assert_eq!(calls.get(), 1);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pins_disk_cache_version() {
+        assert_eq!(super::DISCOVERY_CACHE_VERSION, 1);
     }
 
     #[test]
