@@ -25,8 +25,16 @@ pub enum UninstallError {
     MissingPackage { id: String, source_name: String },
     #[error("uninstalling from source '{0}' is not supported automatically")]
     UnsupportedSource(String),
+    #[error("cannot determine the user applications directory")]
+    LocalAppsDir,
+    #[error("local entry {id} is outside the user applications directory: {}", path.display())]
+    LocalOutsideAppsDir { id: String, path: PathBuf },
     #[error("nix entry is not backed by a /nix/store path; remove it via NixOS or home-manager")]
     NixNotStore,
+    #[error(
+        "entry {id} is managed by a NixOS or home-manager profile; remove it from your Nix configuration"
+    )]
+    NixSystemProfile { id: String },
     #[error("failed to run nix-env: {0}")]
     NixEnv(#[source] io::Error),
     #[error(
