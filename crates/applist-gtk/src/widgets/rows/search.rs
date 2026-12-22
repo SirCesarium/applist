@@ -1,7 +1,7 @@
 use crate::app::Ui;
 use crate::features::details::open_details;
 use crate::widgets::common::{app_image, label, one_line_label};
-use crate::widgets::format::{app_display_name, source_badge};
+use crate::widgets::format::{app_display_name, size_badge};
 use adw::prelude::*;
 use applist_core::desktop::DesktopEntry;
 use gtk::pango::EllipsizeMode;
@@ -27,9 +27,10 @@ pub fn search_row(ui: &Ui, app: &DesktopEntry) -> Widget {
     title.set_halign(Align::Start);
     title_row.append(&title);
 
-    let badge = source_badge(app);
-    badge.set_valign(Align::Center);
-    title_row.append(&badge);
+    if let Some(badge) = size_badge(ui, app) {
+        badge.set_valign(Align::Center);
+        title_row.append(&badge);
+    }
     text.append(&title_row);
     text.append(&one_line_label(&app.id, &["caption", "dim-label"]));
     container.append(&text);

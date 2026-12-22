@@ -120,6 +120,8 @@ pub fn refresh_overview_diagnostics(ui: &Ui) {
 }
 
 fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize, diagnostics_ready: bool) {
+    let show_problems = ui.state.borrow().show_problems;
+
     if let Some(label) = ui.overview.stat_installed.upgrade() {
         label.set_label(&apps_len.to_string());
     }
@@ -150,7 +152,7 @@ fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize, diagno
         }
 
         if let Some(section) = ui.overview.problems_section.upgrade() {
-            section.set_visible(true);
+            section.set_visible(show_problems);
         }
 
         return;
@@ -172,11 +174,11 @@ fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize, diagno
     }
 
     if let Some(card) = ui.overview.stat_issues_card.upgrade() {
-        card.set_visible(problems > 0);
+        card.set_visible(show_problems && problems > 0);
     }
 
     if let Some(section) = ui.overview.problems_section.upgrade() {
-        section.set_visible(problems > 0);
+        section.set_visible(show_problems && problems > 0);
     }
 
     if let Some(icon) = ui.overview.stat_issues_icon.upgrade() {
@@ -227,6 +229,10 @@ fn refresh_cards(ui: &Ui, apps: &[DesktopEntry], visible_indices: &[usize]) {
 }
 
 fn refresh_problems(ui: &Ui, report: Option<&DoctorReport>, diagnostics_ready: bool) {
+    if !ui.state.borrow().show_problems {
+        return;
+    }
+
     let Some(box_) = ui.overview.problems_box.upgrade() else {
         return;
     };

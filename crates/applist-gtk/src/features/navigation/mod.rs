@@ -4,10 +4,14 @@ use applist_core::desktop::{AppFilter, FacetKind};
 use gtk::Button;
 use gtk::gio::SimpleAction;
 
-use crate::app::{Ui, ensure_search, ensure_tab, request_view, show_loading_skeleton, spawn_load};
+use crate::app::{
+    Scope, Ui, ensure_search, ensure_tab, request_view, save_preferences, show_loading_skeleton,
+    spawn_load,
+};
 use crate::features::actions::toast;
 use crate::features::doctor::show_doctor;
 use crate::features::filters::close_filter_panels;
+use crate::features::preferences::open_preferences;
 use crate::features::search::refresh_search;
 
 pub(crate) fn connect_header(
@@ -73,10 +77,18 @@ fn open_applications(ui: &Ui, filter: AppFilter) {
 
     {
         let mut state = ui.state.borrow_mut();
-        state.filter = filter;
-        state.filters_enabled = true;
+        let sort = state.own_sort(Scope::Applications);
+
+        state.set_follow_filter(Scope::Applications, false);
+        *state.own_filter_mut(Scope::Applications) = filter;
+        state
+            .own_filter_mut(Scope::Applications)
+            .set_sort(Some(sort));
+        state.set_own_filters_enabled(Scope::Applications, true);
     }
 
+    save_preferences(ui);
+    crate::features::preferences::sync_if_built(ui);
     request_view(ui);
 
     if let Some(tabs) = ui.tabs.upgrade() {
@@ -90,7 +102,7 @@ fn open_search(ui: &Ui) {
 
     let search = ui.search();
 
-    if let Some(page) = search.page.upgrade()
+    if let Some(page) = search.page()
         && let Some(nav) = ui.nav.upgrade()
     {
         nav.push(&page);
@@ -104,6 +116,12 @@ fn open_search(ui: &Ui) {
 }
 
 pub(crate) fn connect_menu(app: &Application, ui: &Ui) {
+    let preferences = SimpleAction::new("preferences", None);
+    let ui_preferences = ui.clone();
+    preferences.connect_activate(move |_, _| open_preferences(&ui_preferences));
+    app.add_action(&preferences);
+    app.set_accels_for_action("app.preferences", &["<Primary>comma"]);
+
     let search = SimpleAction::new("search", None);
     let ui_search = ui.clone();
     search.connect_activate(move |_, _| open_search(&ui_search));

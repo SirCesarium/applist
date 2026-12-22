@@ -2,13 +2,13 @@ use crate::app::Ui;
 use crate::features::actions::launch_app;
 use crate::features::details::open_details;
 use crate::widgets::common::{app_image, label, one_line_label};
-use crate::widgets::format::{app_card_subtitle, app_display_name, source_badge};
+use crate::widgets::format::{app_card_subtitle, app_display_name, size_badge};
 use adw::prelude::*;
 use applist_core::desktop::DesktopEntry;
 use gtk::pango::EllipsizeMode;
 use gtk::{Align, Box, Button, GestureClick, Orientation, Widget};
 
-fn title_row(app: &DesktopEntry, title_class: &str) -> Box {
+fn title_row(ui: &Ui, app: &DesktopEntry, title_class: &str) -> Box {
     let row = Box::new(Orientation::Horizontal, 8);
 
     let title = label(&app_display_name(app), &[title_class, "app-title"]);
@@ -18,7 +18,9 @@ fn title_row(app: &DesktopEntry, title_class: &str) -> Box {
     title.set_valign(Align::Center);
     row.append(&title);
 
-    row.append(&source_badge(app));
+    if let Some(badge) = size_badge(ui, app) {
+        row.append(&badge);
+    }
     row
 }
 
@@ -32,7 +34,7 @@ pub fn app_card(ui: &Ui, app: &DesktopEntry) -> Widget {
     top.append(&app_image(ui, app, 44));
     card.append(&top);
 
-    card.append(&title_row(app, "title-3"));
+    card.append(&title_row(ui, app, "title-3"));
     card.append(&one_line_label(
         &app_card_subtitle(app),
         &["caption", "dim-label"],

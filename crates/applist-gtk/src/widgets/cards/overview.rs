@@ -1,7 +1,7 @@
 use crate::app::Ui;
 use crate::features::details::open_details;
 use crate::widgets::common::{app_image, label, one_line_label};
-use crate::widgets::format::{app_card_subtitle, app_display_name, source_badge};
+use crate::widgets::format::{app_card_subtitle, app_display_name, size_badge};
 use adw::prelude::*;
 use applist_core::desktop::DesktopEntry;
 use gtk::pango::EllipsizeMode;
@@ -29,9 +29,10 @@ pub fn overview_card(ui: &Ui, app: &DesktopEntry) -> OverviewCard {
     spacer.set_hexpand(true);
     top.append(&spacer);
 
-    let badge = source_badge(app);
-    badge.set_valign(Align::Start);
-    top.append(&badge);
+    if let Some(badge) = size_badge(ui, app) {
+        badge.set_valign(Align::Start);
+        top.append(&badge);
+    }
     card.append(&top);
 
     let title = label(&app_display_name(app), &["title-2", "app-title"]);

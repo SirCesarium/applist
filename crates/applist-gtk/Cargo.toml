@@ -8,3 +8,5 @@ async-channel.workspace = true
 applist-core.workspace = true
 gtk.workspace = true
 adw.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,4 +1,5 @@
 mod loading;
+mod preferences;
 mod state;
 mod view;
 
@@ -31,14 +32,20 @@ use crate::features::overrides::{
     OverridesUi, connect_overrides, refresh_overrides, show_loading as show_overrides_loading,
 };
 use crate::features::overview::OverviewUi;
+use crate::features::preferences::{
+    PreferencesUi, apply_visibility, connect_preferences, sync_preferences,
+};
 use crate::features::search::{
     SearchUi, connect_search, refresh_search, show_loading as show_search_loading,
 };
 use crate::trace;
 
-pub(crate) use loading::{apply_details, apply_loaded, show_loading_skeleton, spawn_load};
+pub(crate) use loading::{
+    apply_details, apply_loaded, apply_sizes, request_sizes, show_loading_skeleton, spawn_load,
+};
+pub(crate) use preferences::save_soon as save_preferences;
 pub use state::{
-    ComputedView, DetailsReady, LazyPages, Loaded, Msg, State, Ui, ViewCache, ViewData,
+    ComputedView, DetailsReady, LazyPages, Loaded, Msg, Scope, State, Ui, ViewCache, ViewData,
     default_filter,
 };
 pub(crate) use view::apply_view;
@@ -132,6 +139,7 @@ pub fn activate(app: &Application) {
         search: Rc::new(RefCell::new(SearchUi::placeholder())),
         overrides: Rc::new(RefCell::new(OverridesUi::placeholder())),
         doctor: Rc::new(RefCell::new(doctor_placeholder)),
+        preferences: Rc::new(RefCell::new(PreferencesUi::placeholder())),
         pages: LazyPages {
             applications_host,
             overrides_host,
@@ -152,6 +160,7 @@ pub fn activate(app: &Application) {
         });
     }
 
+    apply_visibility(&ui);
     connect_header(&ui, &search_button, &overview_view_all, &overview_doctor);
     connect_menu(app, &ui);
 
@@ -192,11 +201,18 @@ pub(crate) fn ensure_applications(ui: &Ui) {
     let filter: ToggleButton = builder.object("applications_filter").unwrap();
     let filter_toggle: ToggleButton = builder.object("applications_filter_toggle").unwrap();
     let filter_revealer: Revealer = builder.object("applications_filter_revealer").unwrap();
+    let empty = crate::widgets::empty_applications_card(ui);
 
-    ui.set_applications(ApplicationsUi::from_builder(&builder));
+    ui.set_applications(ApplicationsUi::from_builder(&builder, empty));
     ui.pages.applications_host.append(&root);
     connect_applications(ui);
-    attach(ui, &filter, &filter_toggle, &filter_revealer);
+    attach(
+        ui,
+        Scope::Applications,
+        &filter,
+        &filter_toggle,
+        &filter_revealer,
+    );
 
     if ui.state.borrow().loaded {
         refresh_applications(ui);
@@ -224,7 +240,13 @@ pub(crate) fn ensure_search(ui: &Ui) {
 
     ui.set_search(SearchUi::from_builder(&builder));
     connect_search(ui);
-    attach(ui, &filter, &filter_toggle, &filter_revealer);
+    attach(
+        ui,
+        Scope::Applications,
+        &filter,
+        &filter_toggle,
+        &filter_revealer,
+    );
 
     if ui.state.borrow().loaded {
         refresh_search(ui);
@@ -282,6 +304,21 @@ pub(crate) fn ensure_doctor(ui: &Ui) {
     }
 }
 
+/// Builds the preferences page on first use.
+pub(crate) fn ensure_preferences(ui: &Ui) {
+    if ui.preferences().is_built() {
+        return;
+    }
+
+    trace::mark("lazy: build preferences");
+
+    let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/preferences.ui")));
+
+    ui.set_preferences(PreferencesUi::from_builder(&builder));
+    connect_preferences(ui);
+    sync_preferences(ui);
+}
+
 pub(crate) fn ensure_tab(ui: &Ui, name: &str) {
     match name {
         "applications" => ensure_applications(ui),
@@ -301,6 +338,7 @@ fn handle_message(ui: &Ui, message: Msg) {
             view,
             cache,
         } => apply_view(ui, load_id, generation, view, cache),
+        Msg::SizesReady { load_id, sizes } => apply_sizes(ui, load_id, sizes),
         Msg::DetailsMetadata { app_id, metadata } => {
             {
                 let mut state = ui.state.borrow_mut();
@@ -325,6 +363,7 @@ fn handle_message(ui: &Ui, message: Msg) {
                 spawn_load(ui);
             }
         }
+        Msg::ExternalChange => spawn_load(ui),
         Msg::UninstallReady { app, plan, command } => show_uninstall_dialog(ui, app, plan, command),
         Msg::DoctorFixed { message } => {
             toast(ui, &message);
@@ -353,6 +392,5 @@ fn handle_message(ui: &Ui, message: Msg) {
             refresh_open_details(ui);
             spawn_load(ui);
         }
-        Msg::ExternalChange => spawn_load(ui),
     }
 }

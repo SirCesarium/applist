@@ -1,0 +1,84 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.NavigationPage preferences_page {
+  title: _("Preferences");
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    content: Adw.PreferencesPage {
+      Adw.PreferencesGroup {
+        title: _("Overview");
+        description: _("Settings for the application list on the Overview tab.");
+
+        Adw.SwitchRow overview_same {
+          title: _("Use Applications settings");
+          subtitle: _("Sorting and filters follow the Applications tab.");
+        }
+
+        Adw.ActionRow overview_sort_row {
+          title: _("Sort by");
+
+          [suffix]
+          Gtk.MenuButton overview_sort {
+            valign: center;
+            tooltip-text: _("Sort overview applications");
+            child: Gtk.Box {
+              spacing: 6;
+              Gtk.Label overview_sort_label {
+                label: _("Name");
+              }
+              Gtk.Image {
+                icon-name: "pan-down-symbolic";
+              }
+            };
+          }
+        }
+
+        Adw.ActionRow overview_direction_row {
+          title: _("Direction");
+
+          [suffix]
+          Gtk.MenuButton overview_direction {
+            valign: center;
+            tooltip-text: _("Sort direction");
+            child: Gtk.Box {
+              spacing: 6;
+              Gtk.Image overview_direction_icon {
+                icon-name: "view-sort-ascending-symbolic";
+              }
+              Gtk.Label overview_direction_label {
+                label: _("Ascending");
+              }
+              Gtk.Image {
+                icon-name: "pan-down-symbolic";
+              }
+            };
+          }
+        }
+
+        Adw.ExpanderRow overview_filters_expander {
+          title: _("Filters");
+          subtitle: _("Choose which applications appear on the Overview tab.");
+        }
+      }
+
+      Adw.PreferencesGroup {
+        title: _("Advanced settings");
+        description: _("Optional tabs and diagnostics for troubleshooting desktop entries.");
+
+        Adw.SwitchRow show_overrides {
+          title: _("Overrides");
+          subtitle: _("Show the Overrides tab for editing desktop entry overrides.");
+        }
+
+        Adw.SwitchRow show_problems {
+          title: _("Problems");
+          subtitle: _("Show the Problems tab and problem diagnostics on Overview when problems are detected.");
+        }
+      }
+    };
+  };
+}

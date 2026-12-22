@@ -116,6 +116,8 @@ dependencies = [
  "async-channel",
  "gtk4",
  "libadwaita",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

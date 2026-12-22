@@ -6,4 +6,5 @@ pub mod filters;
 pub mod navigation;
 pub mod overrides;
 pub mod overview;
+pub mod preferences;
 pub mod search;

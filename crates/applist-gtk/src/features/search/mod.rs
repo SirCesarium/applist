@@ -1,15 +1,23 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use adw::NavigationPage;
+use adw::StatusPage;
 use adw::prelude::*;
 use applist_core::desktop::DesktopEntry;
 use gtk::gio;
 use gtk::glib::{BoxedAnyObject, WeakRef, timeout_add_local_once};
-use gtk::{Builder, Label, ListView, NoSelection, SearchEntry, ToggleButton};
+use gtk::{
+    Builder, Label, ListView, NoSelection, ScrolledWindow, SearchEntry, Stack, ToggleButton,
+};
 
 use crate::app::{Ui, request_search};
-use crate::widgets::{boxed_factory, message_row, replace_items, search_row, skeleton_search_row};
+use crate::features::applications::{SortControls, sync_sort_controls};
+use crate::widgets::{
+    boxed_factory, empty_search_page, replace_items, search_row, skeleton_search_row,
+};
 
 #[derive(Clone)]
 enum SearchItem {
@@ -18,17 +26,20 @@ enum SearchItem {
         index: usize,
     },
     Skeleton,
-    Empty,
 }
 
 #[derive(Clone)]
 pub struct SearchUi {
-    pub page: WeakRef<NavigationPage>,
+    page: Rc<RefCell<Option<NavigationPage>>>,
     pub entry: WeakRef<SearchEntry>,
     pub results: WeakRef<ListView>,
+    pub stack: WeakRef<Stack>,
+    pub scroll: WeakRef<ScrolledWindow>,
+    pub empty: WeakRef<StatusPage>,
     pub count: WeakRef<Label>,
     pub filter: WeakRef<ToggleButton>,
     pub filter_toggle: WeakRef<ToggleButton>,
+    pub(crate) sort: SortControls,
     pub store: gio::ListStore,
 }
 
@@ -37,39 +48,61 @@ impl SearchUi {
         let store = gio::ListStore::new::<BoxedAnyObject>();
 
         Self {
-            page: WeakRef::new(),
+            page: Rc::new(RefCell::new(None)),
             entry: WeakRef::new(),
             results: WeakRef::new(),
+            stack: WeakRef::new(),
+            scroll: WeakRef::new(),
+            empty: WeakRef::new(),
             count: WeakRef::new(),
             filter: WeakRef::new(),
             filter_toggle: WeakRef::new(),
+            sort: SortControls::new(),
             store,
         }
     }
 
     pub fn is_built(&self) -> bool {
-        self.page.upgrade().is_some()
+        self.page.borrow().is_some()
+    }
+
+    pub fn page(&self) -> Option<NavigationPage> {
+        self.page.borrow().clone()
     }
 
     pub fn from_builder(builder: &Builder) -> Self {
         let page: NavigationPage = builder.object("search_page").unwrap();
         let entry: SearchEntry = builder.object("search_entry").unwrap();
         let results: ListView = builder.object("search_results").unwrap();
+        let stack: Stack = builder.object("search_stack").unwrap();
+        let scroll: ScrolledWindow = builder.object("search_scroll").unwrap();
         let count: Label = builder.object("search_count").unwrap();
         let filter: ToggleButton = builder.object("search_filter").unwrap();
         let filter_toggle: ToggleButton = builder.object("search_filter_toggle").unwrap();
+        let sort = SortControls::from_builder(
+            &builder,
+            "search_sort",
+            "search_sort_label",
+            "search_sort_direction",
+        );
         let store = gio::ListStore::new::<BoxedAnyObject>();
         let selection = NoSelection::new(Some(store.clone()));
+        let empty = empty_search_page();
 
         results.set_model(Some(&selection));
+        stack.add_named(&empty, Some("empty"));
 
         Self {
-            page: page.downgrade(),
+            page: Rc::new(RefCell::new(Some(page))),
             entry: entry.downgrade(),
             results: results.downgrade(),
+            stack: stack.downgrade(),
+            scroll: scroll.downgrade(),
+            empty: empty.downgrade(),
             count: count.downgrade(),
             filter: filter.downgrade(),
             filter_toggle: filter_toggle.downgrade(),
+            sort,
             store,
         }
     }
@@ -83,7 +116,6 @@ fn install_factory(ui: &Ui) {
     let factory = boxed_factory::<SearchItem, _>(move |item| match item {
         SearchItem::App { apps, index } => search_row(&ui_bind, &apps[*index]),
         SearchItem::Skeleton => skeleton_search_row(),
-        SearchItem::Empty => message_row("No results found."),
     });
 
     list.set_factory(Some(&factory));
@@ -91,6 +123,8 @@ fn install_factory(ui: &Ui) {
 
 pub fn connect_search(ui: &Ui) {
     install_factory(ui);
+    ui.search().sort.connect(ui);
+    sync_sort_controls(ui);
 
     let Some(search_entry) = ui.search().entry.upgrade() else {
         return;
@@ -126,6 +160,21 @@ pub fn show_loading(ui: &Ui) {
         &search.store,
         (0..6).map(|_| SearchItem::Skeleton).collect(),
     );
+    sync_empty_state(&search, false);
+}
+
+fn sync_empty_state(search: &SearchUi, empty: bool) {
+    let Some(stack) = search.stack.upgrade() else {
+        return;
+    };
+
+    if empty {
+        if let Some(page) = search.empty.upgrade() {
+            stack.set_visible_child(&page);
+        }
+    } else if let Some(scroll) = search.scroll.upgrade() {
+        stack.set_visible_child(&scroll);
+    }
 }
 
 pub fn refresh_search(ui: &Ui) {
@@ -134,6 +183,8 @@ pub fn refresh_search(ui: &Ui) {
     if !search.is_built() {
         return;
     }
+
+    search.sort.sync(ui);
 
     let (apps, indices, total) = {
         let state = ui.state.borrow();
@@ -160,26 +211,23 @@ pub fn refresh_search(ui: &Ui) {
         count.set_label(&format!("{total} application(s) found"));
     }
 
-    let items = if indices.is_empty() {
-        vec![SearchItem::Empty]
-    } else {
-        indices
-            .iter()
-            .copied()
-            .map(|index| SearchItem::App {
-                apps: apps.clone(),
-                index,
-            })
-            .collect()
-    };
+    let items = indices
+        .iter()
+        .copied()
+        .map(|index| SearchItem::App {
+            apps: apps.clone(),
+            index,
+        })
+        .collect();
 
     replace_items(&search.store, items);
+    sync_empty_state(&search, indices.is_empty());
 }
 
 pub fn refresh_search_if_visible(ui: &Ui) {
     let search = ui.search();
 
-    if search.is_built() && search.page.upgrade().is_some_and(|page| page.is_mapped()) {
+    if search.is_built() && search.page().is_some_and(|page| page.is_mapped()) {
         refresh_search(ui);
     }
 }

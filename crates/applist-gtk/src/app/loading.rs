@@ -5,17 +5,18 @@ use std::thread::spawn;
 
 use adw::prelude::*;
 use applist_core::desktop::{
-    applications_without_packages, current_desktops, doctor_report_with_health, list_overrides,
-    package_names_for,
+    AppSizes, app_sizes, applications_without_packages, current_desktops,
+    doctor_report_with_health, list_overrides, package_names_for,
 };
 
 use crate::app::view::{build_view_cache, compute_view};
 use crate::app::{
-    DetailsReady, Loaded, Msg, Ui, ViewData, current_query, refresh_view_data, request_view,
+    DetailsReady, Loaded, Msg, Scope, Ui, ViewData, current_query, refresh_view_data, request_view,
 };
 use crate::features::applications::show_loading as show_applications_loading;
 use crate::features::details::refresh_open_details;
 use crate::features::doctor::{refresh_doctor, show_loading as show_doctor_loading};
+use crate::features::filters::refresh_panels;
 use crate::features::overrides::{refresh_overrides, show_loading as show_overrides_loading};
 use crate::features::overview::{refresh_overview, refresh_overview_diagnostics};
 use crate::features::search::show_loading as show_search_loading;
@@ -59,7 +60,9 @@ pub fn show_loading_skeleton(ui: &Ui) {
         }
     }
 
-    if let Some(box_) = ui.overview.problems_box.upgrade() {
+    if ui.state.borrow().show_problems
+        && let Some(box_) = ui.overview.problems_box.upgrade()
+    {
         clear_box(&box_);
 
         for _ in 0..3 {
@@ -70,7 +73,7 @@ pub fn show_loading_skeleton(ui: &Ui) {
 
 pub fn spawn_load(ui: &Ui) {
     let tx = ui.tx.clone();
-    let (load_id, filter, query, filter_revision, index_generation) = {
+    let (load_id, filter, overview_filter, query, filter_revision, index_generation, prior_sizes) = {
         let mut state = ui.state.borrow_mut();
 
         state.load_generation = state.load_generation.wrapping_add(1);
@@ -78,22 +81,23 @@ pub fn spawn_load(ui: &Ui) {
         state.diagnostics_ready = false;
         state.report = None;
         state.health.clear();
+        state.sizes_loaded = false;
+        state.sizes_pending = false;
         state.index_generation = state.index_generation.wrapping_add(1);
         state.view_generation = state.view_generation.wrapping_add(1);
         state.view_cache = None;
 
-        let filter = if state.filters_enabled {
-            state.filter.clone()
-        } else {
-            applist_core::desktop::AppFilter::new()
-        };
+        let filter = state.effective_filter(Scope::Applications);
+        let overview_filter = state.effective_filter(Scope::Overview);
 
         (
             state.load_generation,
             filter,
+            overview_filter,
             current_query(ui),
             state.filter_revision,
             state.index_generation,
+            state.sizes.clone(),
         )
     };
 
@@ -108,8 +112,9 @@ pub fn spawn_load(ui: &Ui) {
             apps.clone(),
             &desktops,
             &[],
+            prior_sizes,
         ));
-        let computed = compute_view(&cache, &filter, &query);
+        let computed = compute_view(&cache, &filter, &overview_filter, &query);
         let overview_icons: Vec<PathBuf> = computed
             .overview_indices
             .iter()
@@ -257,7 +262,7 @@ pub fn apply_loaded(ui: &Ui, load_id: u64, loaded: Loaded) {
     let applied = {
         let mut state = ui.state.borrow_mut();
 
-        if state.load_generation != load_id {
+        if !state.is_current_load(load_id) {
             return;
         }
 
@@ -316,10 +321,53 @@ pub fn apply_loaded(ui: &Ui, load_id: u64, loaded: Loaded) {
 
     refresh_overview(ui);
     crate::features::applications::refresh_applications(ui);
+    refresh_panels(ui);
+    crate::features::preferences::sync_if_built(ui);
     crate::features::search::refresh_search_if_visible(ui);
     refresh_doctor(ui);
     refresh_open_details(ui);
     trace::mark("ui: fast view rendered");
+}
+
+/// Resolves installed sizes in the background for size badges and ordering.
+pub fn request_sizes(ui: &Ui) {
+    let (load_id, apps) = {
+        let mut state = ui.state.borrow_mut();
+
+        if state.sizes_loaded || state.sizes_pending || !state.loaded || !state.diagnostics_ready {
+            return;
+        }
+
+        state.sizes_pending = true;
+        (state.load_generation, state.apps.clone())
+    };
+    let tx = ui.tx.clone();
+
+    spawn(move || {
+        let sizes = app_sizes(&apps);
+        let _ = tx.send_blocking(Msg::SizesReady { load_id, sizes });
+    });
+}
+
+pub fn apply_sizes(ui: &Ui, load_id: u64, sizes: AppSizes) {
+    {
+        let mut state = ui.state.borrow_mut();
+
+        if !state.is_current_load(load_id) {
+            return;
+        }
+
+        state.sizes = Arc::new(sizes);
+        state.sizes_loaded = true;
+        state.sizes_pending = false;
+        state.index_generation = state.index_generation.wrapping_add(1);
+        state.data_generation = state.data_generation.wrapping_add(1);
+        state.view_cache = None;
+    }
+
+    // Overview cards are cached, and size badges are only created with the card.
+    ui.overview.cards.borrow_mut().clear();
+    request_view(ui);
 }
 
 pub fn apply_details(ui: &Ui, load_id: u64, details: DetailsReady) {
@@ -328,7 +376,7 @@ pub fn apply_details(ui: &Ui, load_id: u64, details: DetailsReady) {
     {
         let mut state = ui.state.borrow_mut();
 
-        if state.load_generation != load_id {
+        if !state.is_current_load(load_id) {
             return;
         }
 
@@ -355,6 +403,7 @@ pub fn apply_details(ui: &Ui, load_id: u64, details: DetailsReady) {
 
     trace::mark("ui: details applied");
 
+    request_sizes(ui);
     refresh_view_data(ui);
     refresh_overrides(ui);
     refresh_doctor(ui);

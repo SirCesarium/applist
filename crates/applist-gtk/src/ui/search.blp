@@ -19,6 +19,32 @@ Adw.NavigationPage search_page {
           css-classes: ["linked"];
           valign: center;
 
+          Gtk.MenuButton search_sort {
+            tooltip-text: _("Sort search results");
+            child: Gtk.Box {
+              spacing: 6;
+              Gtk.Label search_sort_label {
+                label: _("Sort: Name");
+              }
+              Gtk.Image {
+                icon-name: "pan-down-symbolic";
+              }
+            };
+          }
+
+          Gtk.ToggleButton search_sort_direction {
+            sensitive: false;
+            tooltip-text: _("Sorted ascending");
+            child: Gtk.Image {
+              icon-name: "view-sort-ascending-symbolic";
+            };
+          }
+        }
+
+        Gtk.Box {
+          css-classes: ["linked"];
+          valign: center;
+
           Gtk.ToggleButton search_filter_toggle {
             active: true;
             tooltip-text: _("Disable filters");
@@ -77,22 +103,27 @@ Adw.NavigationPage search_page {
         };
       }
 
-      Gtk.ScrolledWindow {
+      Gtk.Stack search_stack {
         vexpand: true;
-        hscrollbar-policy: never;
+        transition-type: crossfade;
 
-        child: Adw.ClampScrollable {
-          maximum-size: 980;
-          tightening-threshold: 720;
-          margin-top: 10;
-          margin-bottom: 24;
-          margin-start: 18;
-          margin-end: 18;
+        Gtk.ScrolledWindow search_scroll {
+          vexpand: true;
+          hscrollbar-policy: never;
 
-          child: Gtk.ListView search_results {
-            hexpand: true;
+          child: Adw.ClampScrollable {
+            maximum-size: 980;
+            tightening-threshold: 720;
+            margin-top: 10;
+            margin-bottom: 24;
+            margin-start: 18;
+            margin-end: 18;
+
+            child: Gtk.ListView search_results {
+              hexpand: true;
+            };
           };
-        };
+        }
       }
     };
   };

@@ -42,6 +42,33 @@ Gtk.Box applications_root {
           valign: center;
           halign: end;
 
+          Gtk.MenuButton applications_sort {
+            tooltip-text: _("Sort applications");
+            child: Gtk.Box {
+              spacing: 6;
+              Gtk.Label applications_sort_label {
+                label: _("Sort: Name");
+              }
+              Gtk.Image {
+                icon-name: "pan-down-symbolic";
+              }
+            };
+          }
+
+          Gtk.ToggleButton applications_sort_direction {
+            sensitive: false;
+            tooltip-text: _("Sorted ascending");
+            child: Gtk.Image {
+              icon-name: "view-sort-ascending-symbolic";
+            };
+          }
+        }
+
+        Gtk.Box {
+          css-classes: ["linked"];
+          valign: center;
+          halign: end;
+
           Gtk.ToggleButton applications_filter_toggle {
             active: true;
             tooltip-text: _("Disable filters");
@@ -73,23 +100,28 @@ Gtk.Box applications_root {
     };
   }
 
-  Gtk.ScrolledWindow {
+  Gtk.Stack applications_stack {
     vexpand: true;
-    hscrollbar-policy: never;
+    transition-type: crossfade;
 
-    child: Adw.ClampScrollable {
-      maximum-size: 1120;
-      tightening-threshold: 720;
-      margin-top: 18;
-      margin-bottom: 32;
-      margin-start: 18;
-      margin-end: 18;
+    Gtk.ScrolledWindow applications_scroll {
+      vexpand: true;
+      hscrollbar-policy: never;
 
-      child: Gtk.GridView applications_grid {
-        max-columns: 3;
-        min-columns: 1;
-        hexpand: true;
+      child: Adw.ClampScrollable {
+        maximum-size: 1120;
+        tightening-threshold: 720;
+        margin-top: 18;
+        margin-bottom: 32;
+        margin-start: 18;
+        margin-end: 18;
+
+        child: Gtk.GridView applications_grid {
+          max-columns: 3;
+          min-columns: 1;
+          hexpand: true;
+        };
       };
-    };
+    }
   }
 }

@@ -1,9 +1,23 @@
-use applist_core::desktop::FacetKind;
+use applist_core::desktop::{AppFilter, FacetKind};
 
 pub(crate) const UI_FACETS: [FacetKind; 3] =
     [FacetKind::Status, FacetKind::Type, FacetKind::Health];
 
-pub(super) fn facet_title(kind: FacetKind) -> &'static str {
+/// Facets the panel must render: the always-visible ones plus any facet with an
+/// active selection, so filters set from shortcuts can always be cleared.
+pub(crate) fn active_facet_kinds(filter: &AppFilter) -> Vec<FacetKind> {
+    let mut kinds = UI_FACETS.to_vec();
+
+    for kind in FacetKind::ALL {
+        if !kinds.contains(&kind) && !filter.selections(kind).is_empty() {
+            kinds.push(kind);
+        }
+    }
+
+    kinds
+}
+
+pub(crate) fn facet_title(kind: FacetKind) -> &'static str {
     match kind {
         FacetKind::Status => "Menu visibility",
         FacetKind::Type => "Type",
@@ -12,7 +26,7 @@ pub(super) fn facet_title(kind: FacetKind) -> &'static str {
     }
 }
 
-pub(super) fn option_text(kind: FacetKind, value: &str, fallback: &str) -> String {
+pub(crate) fn option_text(kind: FacetKind, value: &str, fallback: &str) -> String {
     let value_lower = value.trim().to_ascii_lowercase();
 
     let text = match (kind, value_lower.as_str()) {

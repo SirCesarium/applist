@@ -2,11 +2,13 @@ use std::sync::Arc;
 use std::thread::spawn;
 
 use adw::prelude::*;
-use applist_core::desktop::{AppFilter, DesktopEntry, DoctorReport, Health, OwnedFilterIndex};
+use applist_core::desktop::{
+    AppFilter, AppSizes, DesktopEntry, DoctorReport, FacetKind, Health, OwnedFilterIndex,
+};
 
-use crate::app::{ComputedView, Msg, Ui, ViewCache, ViewData, default_filter};
+use crate::app::{ComputedView, Msg, Scope, Ui, ViewCache, ViewData};
 use crate::features::applications::refresh_applications;
-use crate::features::filters::{UI_FACETS, refresh_panels};
+use crate::features::filters::{active_facet_kinds, refresh_panels};
 use crate::features::overview::refresh_overview;
 use crate::features::search::refresh_search_if_visible;
 
@@ -16,14 +18,12 @@ pub(crate) fn build_view_cache(
     apps: Arc<Vec<DesktopEntry>>,
     desktops: &[String],
     health: &[Health],
+    sizes: Arc<AppSizes>,
 ) -> ViewCache {
-    let index = OwnedFilterIndex::new(apps.clone(), desktops, health);
-    let base_facets = index.facets(&AppFilter::new(), &UI_FACETS);
-    let overview_indices: Vec<usize> = index
-        .matching_indices(&default_filter())
-        .into_iter()
-        .filter(|&index| !apps[index].is_self())
-        .collect();
+    let index = OwnedFilterIndex::new(apps.clone(), desktops, health).with_sizes(sizes);
+    // The panel can surface any facet with an active selection, so the cache
+    // keeps base options for every facet up front.
+    let base_facets = index.facets(&AppFilter::new(), &FacetKind::ALL);
     // Count only applist-hidden entries: NoDisplay set without a package Hidden flag.
     let overview_hidden = apps
         .iter()
@@ -35,20 +35,33 @@ pub(crate) fn build_view_cache(
         apps,
         index,
         base_facets,
-        overview_indices: Arc::new(overview_indices),
         overview_hidden,
     }
 }
 
 /// Computes filtered lists, search matches and facet counts from a cached index.
-pub(crate) fn compute_view(cache: &ViewCache, filter: &AppFilter, query: &str) -> ComputedView {
-    let (app_indices, facets) = cache.index.indices_and_facets(filter, &UI_FACETS);
+pub(crate) fn compute_view(
+    cache: &ViewCache,
+    filter: &AppFilter,
+    overview_filter: &AppFilter,
+    query: &str,
+) -> ComputedView {
+    let (app_indices, facets) = cache
+        .index
+        .indices_and_facets(filter, &active_facet_kinds(filter));
     let total = app_indices.len();
 
     let mut search_filter = filter.clone();
     search_filter.query = query.trim().to_string();
     let search_indices = cache.index.matching_indices(&search_filter);
     let search_total = search_indices.len();
+
+    let overview_indices: Vec<usize> = cache
+        .index
+        .matching_indices(overview_filter)
+        .into_iter()
+        .filter(|&index| !cache.apps[index].is_self())
+        .collect();
 
     ComputedView {
         app_indices: Arc::new(app_indices),
@@ -57,7 +70,7 @@ pub(crate) fn compute_view(cache: &ViewCache, filter: &AppFilter, query: &str) -
         search_total,
         facets,
         base_facets: cache.base_facets.clone(),
-        overview_indices: cache.overview_indices.clone(),
+        overview_indices: Arc::new(overview_indices),
         overview_hidden: cache.overview_hidden,
     }
 }
@@ -80,7 +93,9 @@ fn spawn_view(ui: &Ui) {
         apps,
         desktops,
         health,
+        sizes,
         filter,
+        overview_filter,
         query,
         problem_count,
         cache,
@@ -93,11 +108,8 @@ fn spawn_view(ui: &Ui) {
 
         state.view_generation = state.view_generation.wrapping_add(1);
         let generation = state.view_generation;
-        let filter = if state.filters_enabled {
-            state.filter.clone()
-        } else {
-            AppFilter::new()
-        };
+        let filter = state.effective_filter(Scope::Applications);
+        let overview_filter = state.effective_filter(Scope::Overview);
         let cache = state
             .view_cache
             .as_ref()
@@ -113,7 +125,9 @@ fn spawn_view(ui: &Ui) {
             state.apps.clone(),
             state.desktops.clone(),
             state.health.clone(),
+            state.sizes.clone(),
             filter,
+            overview_filter,
             current_query(ui),
             collect_problem_count(state.report.as_deref()),
             cache,
@@ -123,9 +137,15 @@ fn spawn_view(ui: &Ui) {
 
     spawn(move || {
         let cache = cache.unwrap_or_else(|| {
-            Arc::new(build_view_cache(index_generation, apps, &desktops, &health))
+            Arc::new(build_view_cache(
+                index_generation,
+                apps,
+                &desktops,
+                &health,
+                sizes,
+            ))
         });
-        let computed = compute_view(&cache, &filter, &query);
+        let computed = compute_view(&cache, &filter, &overview_filter, &query);
         let view = ViewData {
             filter_revision,
             data_generation,
@@ -152,6 +172,8 @@ fn spawn_view(ui: &Ui) {
 
 /// Recompute the views after an application or filter mutation.
 pub fn request_view(ui: &Ui) {
+    crate::app::request_sizes(ui);
+
     {
         let mut state = ui.state.borrow_mut();
         state.filter_revision = state.filter_revision.wrapping_add(1);
@@ -180,7 +202,7 @@ pub fn apply_view(
     let (refresh_apps, refresh_overview_page) = {
         let mut state = ui.state.borrow_mut();
 
-        if state.load_generation != load_id || state.view_generation != generation {
+        if !state.is_current_view(load_id, generation) {
             return;
         }
 
@@ -193,7 +215,12 @@ pub fn apply_view(
         }
 
         let refresh_apps = state.rendered_apps_revision != view.filter_revision;
-        let refresh_overview_page = state.rendered_overview_generation != view.data_generation;
+        let overview_order_changed = state
+            .view
+            .as_ref()
+            .is_none_or(|current| current.overview_indices != view.overview_indices);
+        let refresh_overview_page =
+            state.rendered_overview_generation != view.data_generation || overview_order_changed;
 
         if refresh_apps {
             state.rendered_apps_revision = view.filter_revision;
@@ -218,6 +245,8 @@ pub fn apply_view(
     if refresh_overview_page {
         refresh_overview(ui);
     }
+
+    crate::features::preferences::sync_if_built(ui);
 }
 
 fn collect_problem_count(report: Option<&DoctorReport>) -> usize {

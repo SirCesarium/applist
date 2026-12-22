@@ -5,15 +5,14 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use adw::{JustifyMode, WrapBox};
-use applist_core::desktop::{Facet, FacetKind};
+use applist_core::desktop::{AppFilter, Facet, FacetKind};
 use gtk::glib;
 use gtk::glib::{WeakRef, clone, idle_add_local_once};
 use gtk::{Align, Box, Button, Label, Orientation, Revealer, ToggleButton};
 
-use crate::app::{Ui, default_filter, request_view};
+use crate::app::{Scope, Ui, default_filter, request_view, save_preferences};
 
-pub(crate) use options::UI_FACETS;
-use options::{facet_title, option_text};
+pub(crate) use options::{UI_FACETS, active_facet_kinds, facet_title, option_text};
 
 struct PanelOption {
     kind: FacetKind,
@@ -24,6 +23,7 @@ struct PanelOption {
 
 #[derive(Clone)]
 struct FilterPanel {
+    scope: Scope,
     reset: WeakRef<Button>,
     message: WeakRef<Label>,
     groups: WeakRef<Box>,
@@ -47,7 +47,9 @@ struct DesiredOption {
 struct PanelState {
     loaded: bool,
     filters_enabled: bool,
+    following: bool,
     is_default: bool,
+    filter: AppFilter,
     facets: Vec<Facet>,
     base_facets: Vec<Facet>,
 }
@@ -58,7 +60,14 @@ pub struct FiltersUi {
 }
 
 pub(crate) fn refresh_filter_buttons(ui: &Ui) {
-    let enabled = ui.state.borrow().filters_enabled;
+    let (enabled, following) = {
+        let state = ui.state.borrow();
+
+        (
+            state.effective_filters_enabled(Scope::Applications),
+            state.follows_other_filter(Scope::Applications),
+        )
+    };
     let applications = ui.applications();
     let search = ui.search();
 
@@ -68,11 +77,24 @@ pub(crate) fn refresh_filter_buttons(ui: &Ui) {
                 toggle.set_active(enabled);
             }
 
-            toggle.set_tooltip_text(Some(if enabled {
+            toggle.set_sensitive(!following);
+            toggle.set_tooltip_text(Some(if following {
+                "Filters follow the Overview preferences"
+            } else if enabled {
                 "Disable filters"
             } else {
                 "Enable filters"
             }));
+        }
+    }
+
+    for arrow in [&applications.filter, &search.filter] {
+        if let Some(arrow) = arrow.upgrade() {
+            arrow.set_sensitive(!following);
+
+            if following {
+                arrow.set_active(false);
+            }
         }
     }
 
@@ -90,13 +112,32 @@ pub fn close_filter_panels(ui: &Ui) {
     }
 }
 
-pub fn attach(ui: &Ui, arrow: &ToggleButton, filter_toggle: &ToggleButton, revealer: &Revealer) {
+pub fn attach(
+    ui: &Ui,
+    scope: Scope,
+    arrow: &ToggleButton,
+    filter_toggle: &ToggleButton,
+    revealer: &Revealer,
+) {
     let (panel, reset, message, groups) = build_panel();
 
     revealer.set_child(Some(&panel));
-    wire_panel(ui, arrow, filter_toggle, revealer, &reset);
+    wire_panel(ui, scope, arrow, filter_toggle, revealer, &reset);
 
+    let panel_ref = register_panel(ui, scope, &reset, &message, &groups);
+
+    sync_panel(ui, &panel_ref);
+}
+
+fn register_panel(
+    ui: &Ui,
+    scope: Scope,
+    reset: &Button,
+    message: &Label,
+    groups: &Box,
+) -> FilterPanel {
     let panel_ref = FilterPanel {
+        scope,
         reset: reset.downgrade(),
         message: message.downgrade(),
         groups: groups.downgrade(),
@@ -104,8 +145,8 @@ pub fn attach(ui: &Ui, arrow: &ToggleButton, filter_toggle: &ToggleButton, revea
         options: Rc::new(RefCell::new(Vec::new())),
     };
 
-    sync_panel(ui, &panel_ref);
-    ui.filters.panels.borrow_mut().push(panel_ref);
+    ui.filters.panels.borrow_mut().push(panel_ref.clone());
+    panel_ref
 }
 
 fn build_panel() -> (Box, Button, Label, Box) {
@@ -144,21 +185,13 @@ fn build_panel() -> (Box, Button, Label, Box) {
 
 fn wire_panel(
     ui: &Ui,
+    scope: Scope,
     arrow: &ToggleButton,
     filter_toggle: &ToggleButton,
     revealer: &Revealer,
     reset: &Button,
 ) {
-    let ui_reset = ui.clone();
-    reset.connect_clicked(move |_| {
-        {
-            let mut state = ui_reset.state.borrow_mut();
-            state.filter = default_filter();
-            state.filters_enabled = true;
-        }
-
-        request_view(&ui_reset);
-    });
+    wire_reset(ui, scope, reset);
 
     let revealer_arrow = revealer.clone();
     arrow.connect_toggled(move |arrow| {
@@ -174,10 +207,12 @@ fn wire_panel(
             let changed = {
                 let mut state = ui_toggle.state.borrow_mut();
 
-                if state.filters_enabled == desired {
+                if state.follows_other_filter(scope) {
+                    false
+                } else if state.own_filters_enabled(scope) == desired {
                     false
                 } else {
-                    state.filters_enabled = desired;
+                    state.set_own_filters_enabled(scope, desired);
                     true
                 }
             };
@@ -186,9 +221,39 @@ fn wire_panel(
                 return;
             }
 
+            save_preferences(&ui_toggle);
+            crate::features::preferences::sync_if_built(&ui_toggle);
             request_view(&ui_toggle);
         }
     ));
+}
+
+fn wire_reset(ui: &Ui, scope: Scope, reset: &Button) {
+    let ui_reset = ui.clone();
+    reset.connect_clicked(move |_| {
+        let changed = {
+            let mut state = ui_reset.state.borrow_mut();
+
+            if state.follows_other_filter(scope) {
+                false
+            } else {
+                let sort = state.own_sort(scope);
+                let mut filter = default_filter();
+                filter.set_sort(Some(sort));
+                *state.own_filter_mut(scope) = filter;
+                state.set_own_filters_enabled(scope, true);
+                true
+            }
+        };
+
+        if !changed {
+            return;
+        }
+
+        save_preferences(&ui_reset);
+        crate::features::preferences::sync_if_built(&ui_reset);
+        request_view(&ui_reset);
+    });
 }
 
 /// Sync inline filter panels with the shared view state.
@@ -206,46 +271,67 @@ pub fn refresh_panels(ui: &Ui) {
     });
 }
 
-fn collect_options(facets: &[Facet], base_facets: &[Facet]) -> Vec<DesiredGroup> {
+fn current_count(facets: &[Facet], kind: FacetKind, value: &str) -> usize {
+    facets
+        .iter()
+        .find(|facet| facet.kind == kind)
+        .and_then(|facet| {
+            facet
+                .options
+                .iter()
+                .find(|option| option.value.eq_ignore_ascii_case(value))
+        })
+        .map_or(0, |option| option.count)
+}
+
+fn collect_options(
+    facets: &[Facet],
+    base_facets: &[Facet],
+    filter: &AppFilter,
+) -> Vec<DesiredGroup> {
     let mut desired = Vec::new();
 
-    for kind in UI_FACETS {
+    for kind in active_facet_kinds(filter) {
         let Some(base) = base_facets.iter().find(|facet| facet.kind == kind) else {
             continue;
         };
 
-        let base_options: Vec<_> = base
+        let mut options: Vec<DesiredOption> = base
             .options
             .iter()
-            .filter(|option| option.count > 0 || option.selected)
+            .filter(|option| option.count > 0 || filter.is_selected(kind, &option.value))
+            .map(|option| DesiredOption {
+                kind,
+                value: option.value.clone(),
+                text: option_text(kind, &option.value, &option.label),
+                count: current_count(facets, kind, &option.value),
+                selected: filter.is_selected(kind, &option.value),
+            })
             .collect();
 
-        // A facet with a single possible value is not a real choice.
-        if base_options.len() < 2 {
-            continue;
-        }
-
-        let current = facets.iter().find(|facet| facet.kind == kind);
-        let mut options = Vec::new();
-
-        for base_option in base_options {
-            let (count, selected) = current
-                .and_then(|facet| {
-                    facet
-                        .options
-                        .iter()
-                        .find(|option| option.value.eq_ignore_ascii_case(&base_option.value))
-                })
-                .map(|option| (option.count, option.selected))
-                .unwrap_or((0, false));
+        // Selections whose value left the dataset must stay visible so they can
+        // be cleared instead of filtering silently.
+        for value in filter.selections(kind) {
+            if options
+                .iter()
+                .any(|option| option.value.eq_ignore_ascii_case(value))
+            {
+                continue;
+            }
 
             options.push(DesiredOption {
                 kind,
-                value: base_option.value.clone(),
-                text: option_text(kind, &base_option.value, &base_option.label),
-                count,
-                selected,
+                value: value.clone(),
+                text: option_text(kind, value, value),
+                count: current_count(facets, kind, value),
+                selected: true,
             });
+        }
+
+        // A facet with a single possible value is not a real choice, unless it
+        // carries a selection that needs a way out.
+        if options.len() < 2 && filter.selections(kind).is_empty() {
+            continue;
         }
 
         desired.push(DesiredGroup {
@@ -257,9 +343,12 @@ fn collect_options(facets: &[Facet], base_facets: &[Facet]) -> Vec<DesiredGroup>
     desired
 }
 
-fn read_panel_state(ui: &Ui) -> PanelState {
+fn read_panel_state(ui: &Ui, scope: Scope) -> PanelState {
     let state = ui.state.borrow();
-    let is_default = state.filter == default_filter() && state.filters_enabled;
+    let filter = state.effective_filter(scope);
+    let filters_enabled = state.effective_filters_enabled(scope);
+    let following = state.follows_other_filter(scope);
+    let is_default = filter.same_selection(&default_filter()) && filters_enabled;
     let diagnostics_ready = state.diagnostics_ready;
     let facets = state
         .view
@@ -274,8 +363,10 @@ fn read_panel_state(ui: &Ui) -> PanelState {
 
     PanelState {
         loaded: state.loaded && state.view.is_some() && diagnostics_ready,
-        filters_enabled: state.filters_enabled,
+        filters_enabled,
+        following,
         is_default,
+        filter,
         facets,
         base_facets,
     }
@@ -290,7 +381,7 @@ fn sync_panel(ui: &Ui, panel: &FilterPanel) {
         return;
     };
 
-    let state = read_panel_state(ui);
+    let state = read_panel_state(ui, panel.scope);
 
     if !state.loaded {
         reset.set_sensitive(false);
@@ -300,7 +391,7 @@ fn sync_panel(ui: &Ui, panel: &FilterPanel) {
         return;
     }
 
-    let desired = collect_options(&state.facets, &state.base_facets);
+    let desired = collect_options(&state.facets, &state.base_facets, &state.filter);
     let desired_options: Vec<&DesiredOption> = desired
         .iter()
         .flat_map(|group| group.options.iter())
@@ -322,6 +413,7 @@ fn sync_panel(ui: &Ui, panel: &FilterPanel) {
         &reset,
         &message,
         state.filters_enabled,
+        state.following,
         state.is_default,
         desired.is_empty(),
     );
@@ -404,6 +496,7 @@ fn build_option_toggle(
 
     let ui_click = ui.clone();
     let updating = panel.updating.clone();
+    let scope = panel.scope;
     let kind = wanted.kind;
     let value = wanted.value.clone();
 
@@ -417,8 +510,13 @@ fn build_option_toggle(
 
             {
                 let mut state = ui_click.state.borrow_mut();
+
+                if state.follows_other_filter(scope) {
+                    return;
+                }
+
                 let mut values: Vec<String> = state
-                    .filter
+                    .own_filter(scope)
                     .selections(kind)
                     .iter()
                     .filter(|selected| !selected.eq_ignore_ascii_case(&value))
@@ -430,12 +528,14 @@ fn build_option_toggle(
                 }
 
                 if values.is_empty() {
-                    state.filter.clear(kind);
+                    state.own_filter_mut(scope).clear(kind);
                 } else {
-                    state.filter.select(kind, values);
+                    state.own_filter_mut(scope).select(kind, values);
                 }
             }
 
+            save_preferences(&ui_click);
+            crate::features::preferences::sync_if_built(&ui_click);
             request_view(&ui_click);
         }
     ));
@@ -468,12 +568,13 @@ fn update_panel_state(
     reset: &Button,
     message: &Label,
     filters_enabled: bool,
+    following: bool,
     is_default: bool,
     empty: bool,
 ) {
-    groups.set_sensitive(filters_enabled);
+    groups.set_sensitive(filters_enabled && !following);
     groups.set_visible(!empty);
-    reset.set_sensitive(!is_default);
+    reset.set_sensitive(!is_default && !following);
 
     if empty {
         message.set_text("No filters available.");
