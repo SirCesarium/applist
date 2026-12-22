@@ -1,4 +1,6 @@
-use applist_core::desktop::{AppRegistry, DesktopEntry, FilterResult, current_desktops};
+use applist_core::desktop::{
+    AppRegistry, DesktopEntry, FilterResult, current_desktops, filter_apps_with_sizes,
+};
 use clap::Args;
 use serde_json::to_string_pretty;
 
@@ -24,8 +26,11 @@ pub struct Search {
 impl Search {
     pub fn run(self) {
         let registry = AppRegistry::load();
+        let apps = registry.apps();
+        let desktops = current_desktops();
         let filter = self.filter.to_filter().with_query(self.query.as_str());
-        let result = registry.filter(&filter, &current_desktops());
+        let sizes = self.filter.sizes_for(apps);
+        let result = filter_apps_with_sizes(apps, &desktops, &filter, &sizes);
         let FilterResult { apps, facets } = result;
         let apps: Vec<&DesktopEntry> = apps.into_iter().take(self.limit).collect();
         let show_facets = self.filter.wants_facets();

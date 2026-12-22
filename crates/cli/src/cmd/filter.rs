@@ -1,4 +1,6 @@
-use applist_core::desktop::{AppFilter, Facet, FacetKind};
+use applist_core::desktop::{
+    AppFilter, AppSizes, DesktopEntry, Facet, FacetKind, SortKey, app_sizes,
+};
 use clap::Args;
 use console::style;
 
@@ -89,6 +91,14 @@ pub struct FilterArgs {
     )]
     health: Vec<String>,
 
+    /// Sort results by name, id, source, kind, type, status, health or size
+    #[arg(long, value_name = "KEY")]
+    sort: Option<SortKey>,
+
+    /// Reverse the sort order
+    #[arg(long, requires = "sort")]
+    reverse: bool,
+
     /// Print per-facet option counts for the current query and filters
     #[arg(long)]
     facets: bool,
@@ -96,7 +106,7 @@ pub struct FilterArgs {
 
 impl FilterArgs {
     pub fn to_filter(&self) -> AppFilter {
-        AppFilter::new()
+        let mut filter = AppFilter::new()
             .with_facet(FacetKind::Source, self.source.iter().cloned())
             .with_facet(FacetKind::Kind, self.kind.iter().cloned())
             .with_facet(FacetKind::Type, self.app_type.iter().cloned())
@@ -107,11 +117,26 @@ impl FilterArgs {
             .with_facet(FacetKind::NotShowIn, self.not_show_in.iter().cloned())
             .with_facet(FacetKind::TryExec, self.try_exec.iter().cloned())
             .with_facet(FacetKind::Overrides, self.overrides.iter().cloned())
-            .with_facet(FacetKind::Health, self.health.iter().cloned())
+            .with_facet(FacetKind::Health, self.health.iter().cloned());
+
+        if let Some(key) = self.sort {
+            filter = filter.with_sort(key, self.reverse);
+        }
+
+        filter
     }
 
     pub fn wants_facets(&self) -> bool {
         self.facets
+    }
+
+    /// Resolves installed sizes only when results are ordered by size.
+    pub fn sizes_for(&self, apps: &[DesktopEntry]) -> AppSizes {
+        if self.sort == Some(SortKey::Size) {
+            app_sizes(apps)
+        } else {
+            AppSizes::new()
+        }
     }
 }
 

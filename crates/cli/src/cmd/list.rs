@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use applist_core::desktop::{
-    DesktopEntry, applications, applications_in_dir, current_desktops, filter_apps,
+    DesktopEntry, applications, applications_in_dir, current_desktops, filter_apps_with_sizes,
 };
 use clap::Args;
 use serde_json::to_string_pretty;
@@ -34,7 +34,9 @@ impl List {
             None => applications(),
         };
         let desktops = current_desktops();
-        let result = filter_apps(&apps, &desktops, &self.filter.to_filter());
+        let filter = self.filter.to_filter();
+        let sizes = self.filter.sizes_for(&apps);
+        let result = filter_apps_with_sizes(&apps, &desktops, &filter, &sizes);
         let show_facets = self.filter.wants_facets();
 
         if self.json {
