@@ -212,7 +212,7 @@ impl<'a> FilterIndex<'a> {
         self.indices_and_facets(filter, &[]).0
     }
 
-    /// Returns facet counts for the query in `filter`, ignoring facet selections.
+    /// Returns facet counts that reflect the query and the other active facets.
     pub fn facets(&self, filter: &AppFilter, kinds: &[FacetKind]) -> Vec<Facet> {
         self.indices_and_facets(filter, kinds).1
     }
@@ -284,7 +284,7 @@ impl OwnedFilterIndex {
         self.indices_and_facets(filter, &[]).0
     }
 
-    /// Returns facet counts for the query in `filter`, ignoring facet selections.
+    /// Returns facet counts that reflect the query and the other active facets.
     pub fn facets(&self, filter: &AppFilter, kinds: &[FacetKind]) -> Vec<Facet> {
         self.indices_and_facets(filter, kinds).1
     }
@@ -314,11 +314,23 @@ fn filter_indices(
     let facets = if kinds.is_empty() {
         Vec::new()
     } else {
-        let base_entries: Vec<&EntryFacets> = base.iter().map(|&index| &entries[index]).collect();
-
+        // Each facet counts the applications that survive the query and every
+        // other selection, so an option's count predicts the result of picking it.
         kinds
             .iter()
-            .map(|&kind| build_facet(kind, &base_entries, filter))
+            .map(|&kind| {
+                let mut scoped = filter.clone();
+                scoped.clear(kind);
+
+                let scoped_entries: Vec<&EntryFacets> = base
+                    .iter()
+                    .copied()
+                    .filter(|&index| entries[index].matches(&scoped))
+                    .map(|index| &entries[index])
+                    .collect();
+
+                build_facet(kind, &scoped_entries, filter)
+            })
             .collect()
     };
 
@@ -327,8 +339,8 @@ fn filter_indices(
 
 /// Filters applications and computes facet counts for the current selection.
 ///
-/// Each facet's counts respect the query but ignore every facet selection, so
-/// counts stay stable while filters are toggled. Selected values with zero
+/// Each facet's counts reflect the query and every other facet selection, so an
+/// option's count predicts the result of picking it. Selected values with zero
 /// matches and every value of fixed-option facets are kept with a zero count.
 pub fn filter_apps<'a>(
     apps: &'a [DesktopEntry],

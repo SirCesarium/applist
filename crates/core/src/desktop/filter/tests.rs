@@ -5,7 +5,8 @@ use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    AppFilter, FacetKind, FacetOption, FilterIndex, FilterResult, Health, MenuStatus, filter_apps,
+    AppFilter, FacetKind, FacetOption, FilterIndex, FilterResult, Health, MenuStatus,
+    filter_apps,
 };
 use crate::desktop::DesktopEntry;
 
@@ -121,16 +122,16 @@ fn combines_facets_with_or_within_and_and_across() {
         ["org.gimp.GIMP", "org.kde.krita", "org.example.Calculator"]
     );
 
-    // Counts ignore all facet selections and stay stable.
+    // Counts reflect the other active facets.
     assert_eq!(option_count(&result, FacetKind::Source, "flatpak"), Some(3));
-    assert_eq!(option(&result, FacetKind::Source, "local"), Some((1, true)));
-    assert_eq!(option_count(&result, FacetKind::Source, "apt"), Some(2));
+    assert_eq!(option(&result, FacetKind::Source, "local"), Some((0, true)));
+    assert_eq!(option_count(&result, FacetKind::Source, "apt"), None);
     assert_eq!(option_count(&result, FacetKind::Kind, "flatpak"), Some(3));
-    assert_eq!(option_count(&result, FacetKind::Kind, "native"), Some(3));
+    assert_eq!(option_count(&result, FacetKind::Kind, "native"), Some(1));
 }
 
 #[test]
-fn facet_counts_ignore_selections() {
+fn facet_counts_reflect_other_selections() {
     let apps = sample();
     let filter = AppFilter::new()
         .with_sources(["flatpak"])
@@ -139,13 +140,12 @@ fn facet_counts_ignore_selections() {
 
     assert_eq!(ids(&result), ["org.gimp.GIMP", "org.kde.krita"]);
 
-    // Counts come from the full base set, regardless of active selections.
-    assert_eq!(option_count(&result, FacetKind::Source, "flatpak"), Some(3));
+    assert_eq!(option_count(&result, FacetKind::Source, "flatpak"), Some(2));
     assert_eq!(option_count(&result, FacetKind::Source, "apt"), Some(2));
     assert_eq!(option_count(&result, FacetKind::Source, "local"), Some(1));
-    assert_eq!(option_count(&result, FacetKind::Kind, "flatpak"), Some(3));
-    assert_eq!(option_count(&result, FacetKind::Kind, "native"), Some(3));
-    assert_eq!(option_count(&result, FacetKind::Status, "visible"), Some(5));
+    assert_eq!(option_count(&result, FacetKind::Kind, "flatpak"), Some(2));
+    assert_eq!(option_count(&result, FacetKind::Kind, "native"), None);
+    assert_eq!(option_count(&result, FacetKind::Status, "visible"), Some(2));
     assert_eq!(option_count(&result, FacetKind::Status, "hidden"), Some(1));
 }
 
@@ -333,14 +333,14 @@ fn reports_field_rule_and_health_facets() {
 
     assert_eq!(ids(&filtered), ["rules"]);
 
-    // Fixed-option facets keep their counts from the full base set.
+    // Fixed-option facets keep their options with counts from the other facets.
     assert_eq!(
         option(&filtered, FacetKind::NoDisplay, "false"),
-        Some((4, true))
+        Some((1, true))
     );
     assert_eq!(
         option(&filtered, FacetKind::NoDisplay, "true"),
-        Some((1, false))
+        Some((0, false))
     );
 
     fs::remove_dir_all(dir).unwrap();
