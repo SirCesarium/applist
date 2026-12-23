@@ -1,11 +1,12 @@
 use adw::Application;
 use adw::prelude::*;
 use applist_core::desktop::{AppFilter, FacetKind};
+use applist_shell::commands;
 use gtk::Button;
 use gtk::gio::SimpleAction;
 
 use crate::app::{
-    Scope, Ui, ensure_search, ensure_tab, request_view, save_preferences, show_loading_skeleton,
+    Ui, ensure_search, ensure_tab, request_view, save_preferences, show_loading_skeleton,
     spawn_load,
 };
 use crate::features::actions::toast;
@@ -75,17 +76,7 @@ pub(crate) fn connect_header(
 fn open_applications(ui: &Ui, filter: AppFilter) {
     close_filter_panels(ui);
 
-    {
-        let mut state = ui.state.borrow_mut();
-        let sort = state.own_sort(Scope::Applications);
-
-        state.set_follow_filter(Scope::Applications, false);
-        *state.own_filter_mut(Scope::Applications) = filter;
-        state
-            .own_filter_mut(Scope::Applications)
-            .set_sort(Some(sort));
-        state.set_own_filters_enabled(Scope::Applications, true);
-    }
+    commands::apply_quick_filter(&mut ui.state.borrow_mut(), filter);
 
     save_preferences(ui);
     crate::features::preferences::sync_if_built(ui);

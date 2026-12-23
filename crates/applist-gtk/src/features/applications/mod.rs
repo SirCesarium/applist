@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use adw::StatusPage;
 use adw::prelude::*;
-use applist_core::desktop::{AppSort, DesktopEntry, SortKey};
+use applist_core::desktop::{DesktopEntry, SortKey};
+use applist_shell::commands;
 use applist_shell::state::SORT_KEYS;
 use gtk::gio;
 use gtk::glib;
@@ -313,43 +314,11 @@ pub fn connect_applications(ui: &Ui) {
 }
 
 fn apply_sort_key(ui: &Ui, key: SortKey) -> bool {
-    let mut state = ui.state.borrow_mut();
-
-    if state.follows_other_sort(Scope::Applications) {
-        return false;
-    }
-
-    let current = state.own_sort(Scope::Applications);
-    let descending = if current.key == key {
-        current.descending
-    } else {
-        key == SortKey::Size
-    };
-    let next = AppSort::new(key, descending);
-
-    if current == next {
-        false
-    } else {
-        state.set_own_sort(Scope::Applications, next);
-        true
-    }
+    commands::set_sort_key(&mut ui.state.borrow_mut(), Scope::Applications, key)
 }
 
 fn apply_sort_direction(ui: &Ui, descending: bool) -> bool {
-    let mut state = ui.state.borrow_mut();
-
-    if state.follows_other_sort(Scope::Applications) {
-        return false;
-    }
-
-    let current = state.own_sort(Scope::Applications);
-
-    if current.descending == descending {
-        false
-    } else {
-        state.set_own_sort(Scope::Applications, AppSort::new(current.key, descending));
-        true
-    }
+    commands::set_sort_direction(&mut ui.state.borrow_mut(), Scope::Applications, descending)
 }
 
 /// Mirrors the shared Applications sort state into every sort control.

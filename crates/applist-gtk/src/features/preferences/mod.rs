@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use adw::{ActionRow, ExpanderRow, NavigationPage, SwitchRow};
-use applist_core::desktop::{AppFilter, AppSort, Facet, FacetKind, SortKey};
+use applist_core::desktop::{AppFilter, Facet, FacetKind, SortKey};
+use applist_shell::commands;
 use applist_shell::filters::{PreferenceFacet as DesiredFacet, collect_preference_facets};
 use gtk::glib::WeakRef;
 use gtk::{
@@ -27,48 +28,12 @@ fn set_switch_active(row: &SwitchRow, active: bool) {
     }
 }
 
-fn overview_uses_applications(state: &State) -> bool {
-    state.follows_other_sort(Scope::Overview) && state.follows_other_filter(Scope::Overview)
-}
-
 fn apply_sort_key(ui: &Ui, key: SortKey) -> bool {
-    let mut state = ui.state.borrow_mut();
-
-    if state.follows_other_sort(Scope::Overview) {
-        return false;
-    }
-
-    let current = state.own_sort(Scope::Overview);
-    let descending = if current.key == key {
-        current.descending
-    } else {
-        key == SortKey::Size
-    };
-    let next = AppSort::new(key, descending);
-
-    if current == next {
-        false
-    } else {
-        state.set_own_sort(Scope::Overview, next);
-        true
-    }
+    commands::set_sort_key(&mut ui.state.borrow_mut(), Scope::Overview, key)
 }
 
 fn apply_direction(ui: &Ui, descending: bool) -> bool {
-    let mut state = ui.state.borrow_mut();
-
-    if state.follows_other_sort(Scope::Overview) {
-        return false;
-    }
-
-    let current = state.own_sort(Scope::Overview);
-
-    if current.descending == descending {
-        false
-    } else {
-        state.set_own_sort(Scope::Overview, AppSort::new(current.key, descending));
-        true
-    }
+    commands::set_sort_direction(&mut ui.state.borrow_mut(), Scope::Overview, descending)
 }
 
 struct DirectionRow {
@@ -503,7 +468,7 @@ pub(crate) fn connect_preferences(ui: &Ui) {
             let changed = {
                 let mut state = ui_changed.state.borrow_mut();
 
-                if overview_uses_applications(&state) == follow {
+                if commands::overview_follows_applications(&state) == follow {
                     false
                 } else {
                     state.set_follow_sort(Scope::Overview, follow);
@@ -586,7 +551,7 @@ pub(crate) fn sync_preferences(ui: &Ui) {
 
     let (loaded, base_facets, overview_filter, custom) = {
         let state = ui.state.borrow();
-        let same = overview_uses_applications(&state);
+        let same = commands::overview_follows_applications(&state);
         let custom = !same;
         let sort = state.own_sort(Scope::Overview);
 
