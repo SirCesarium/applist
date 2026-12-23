@@ -3,14 +3,16 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use adw::{JustifyMode, WrapBox};
-use applist_core::desktop::{AppFilter, Facet, FacetKind};
+use applist_core::desktop::FacetKind;
+use applist_shell::filters::panel_state;
+use applist_shell::filters::{
+    FilterGroup as DesiredGroup, FilterOption as DesiredOption, collect_filter_groups,
+};
 use gtk::glib;
 use gtk::glib::{WeakRef, clone, idle_add_local_once};
 use gtk::{Align, Box, Button, Label, Orientation, Revealer, ToggleButton};
 
 use crate::app::{Scope, Ui, default_filter, request_view, save_preferences};
-
-pub(crate) use applist_shell::facets::{UI_FACETS, active_facet_kinds, facet_title, option_text};
 
 struct PanelOption {
     kind: FacetKind,
@@ -27,29 +29,6 @@ struct FilterPanel {
     groups: WeakRef<Box>,
     updating: Rc<Cell<bool>>,
     options: Rc<RefCell<Vec<PanelOption>>>,
-}
-
-struct DesiredGroup {
-    title: &'static str,
-    options: Vec<DesiredOption>,
-}
-
-struct DesiredOption {
-    kind: FacetKind,
-    value: String,
-    text: String,
-    count: usize,
-    selected: bool,
-}
-
-struct PanelState {
-    loaded: bool,
-    filters_enabled: bool,
-    following: bool,
-    is_default: bool,
-    filter: AppFilter,
-    facets: Vec<Facet>,
-    base_facets: Vec<Facet>,
 }
 
 #[derive(Clone, Default)]
@@ -269,107 +248,6 @@ pub fn refresh_panels(ui: &Ui) {
     });
 }
 
-fn current_count(facets: &[Facet], kind: FacetKind, value: &str) -> usize {
-    facets
-        .iter()
-        .find(|facet| facet.kind == kind)
-        .and_then(|facet| {
-            facet
-                .options
-                .iter()
-                .find(|option| option.value.eq_ignore_ascii_case(value))
-        })
-        .map_or(0, |option| option.count)
-}
-
-fn collect_options(
-    facets: &[Facet],
-    base_facets: &[Facet],
-    filter: &AppFilter,
-) -> Vec<DesiredGroup> {
-    let mut desired = Vec::new();
-
-    for kind in active_facet_kinds(filter) {
-        let Some(base) = base_facets.iter().find(|facet| facet.kind == kind) else {
-            continue;
-        };
-
-        let mut options: Vec<DesiredOption> = base
-            .options
-            .iter()
-            .filter(|option| option.count > 0 || filter.is_selected(kind, &option.value))
-            .map(|option| DesiredOption {
-                kind,
-                value: option.value.clone(),
-                text: option_text(kind, &option.value, &option.label),
-                count: current_count(facets, kind, &option.value),
-                selected: filter.is_selected(kind, &option.value),
-            })
-            .collect();
-
-        // Selections whose value left the dataset must stay visible so they can
-        // be cleared instead of filtering silently.
-        for value in filter.selections(kind) {
-            if options
-                .iter()
-                .any(|option| option.value.eq_ignore_ascii_case(value))
-            {
-                continue;
-            }
-
-            options.push(DesiredOption {
-                kind,
-                value: value.clone(),
-                text: option_text(kind, value, value),
-                count: current_count(facets, kind, value),
-                selected: true,
-            });
-        }
-
-        // A facet with a single possible value is not a real choice, unless it
-        // carries a selection that needs a way out.
-        if options.len() < 2 && filter.selections(kind).is_empty() {
-            continue;
-        }
-
-        desired.push(DesiredGroup {
-            title: facet_title(kind),
-            options,
-        });
-    }
-
-    desired
-}
-
-fn read_panel_state(ui: &Ui, scope: Scope) -> PanelState {
-    let state = ui.state.borrow();
-    let filter = state.effective_filter(scope);
-    let filters_enabled = state.effective_filters_enabled(scope);
-    let following = state.follows_other_filter(scope);
-    let is_default = filter.same_selection(&default_filter()) && filters_enabled;
-    let diagnostics_ready = state.diagnostics_ready;
-    let facets = state
-        .view
-        .as_ref()
-        .map(|view| view.facets.clone())
-        .unwrap_or_default();
-    let base_facets = state
-        .view
-        .as_ref()
-        .map(|view| view.base_facets.clone())
-        .unwrap_or_default();
-
-    PanelState {
-        loaded: state.loaded && state.view.is_some() && diagnostics_ready,
-        filters_enabled,
-        following,
-        is_default,
-        filter,
-        facets,
-        base_facets,
-    }
-}
-
 fn sync_panel(ui: &Ui, panel: &FilterPanel) {
     let (Some(reset), Some(message), Some(groups)) = (
         panel.reset.upgrade(),
@@ -379,7 +257,7 @@ fn sync_panel(ui: &Ui, panel: &FilterPanel) {
         return;
     };
 
-    let state = read_panel_state(ui, panel.scope);
+    let state = panel_state(&ui.state.borrow(), panel.scope);
 
     if !state.loaded {
         reset.set_sensitive(false);
@@ -389,7 +267,7 @@ fn sync_panel(ui: &Ui, panel: &FilterPanel) {
         return;
     }
 
-    let desired = collect_options(&state.facets, &state.base_facets, &state.filter);
+    let desired = collect_filter_groups(&state.facets, &state.base_facets, &state.filter);
     let desired_options: Vec<&DesiredOption> = desired
         .iter()
         .flat_map(|group| group.options.iter())

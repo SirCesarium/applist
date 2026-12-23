@@ -4,6 +4,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use adw::{ActionRow, ExpanderRow, NavigationPage, SwitchRow};
 use applist_core::desktop::{AppFilter, AppSort, Facet, FacetKind, SortKey};
+use applist_shell::filters::{PreferenceFacet as DesiredFacet, collect_preference_facets};
 use gtk::glib::WeakRef;
 use gtk::{
     Box, Builder, CheckButton, Image, Label, ListBox, ListBoxRow, MenuButton, Orientation, Popover,
@@ -12,7 +13,6 @@ use gtk::{
 
 use crate::app::{Scope, State, Ui, ensure_preferences, request_view, save_preferences};
 use crate::features::applications::{SortMenu, sort_icon_name};
-use crate::features::filters::{UI_FACETS, facet_title, option_text};
 use crate::features::overview::refresh_overview_diagnostics;
 
 fn set_visible(widget: &impl IsA<gtk::Widget>, visible: bool) {
@@ -162,18 +162,6 @@ struct FacetControl {
     options: Vec<CheckControl>,
 }
 
-struct DesiredFacet {
-    kind: FacetKind,
-    title: &'static str,
-    options: Vec<DesiredOption>,
-}
-
-struct DesiredOption {
-    value: String,
-    text: String,
-    selected: bool,
-}
-
 #[derive(Clone)]
 struct FilterSection {
     host: WeakRef<ExpanderRow>,
@@ -219,7 +207,7 @@ impl FilterSection {
             return;
         }
 
-        let desired = collect_desired(base_facets, filter);
+        let desired = collect_preference_facets(base_facets, filter);
         let signature: Vec<(FacetKind, Vec<String>)> = desired
             .iter()
             .map(|facet| {
@@ -357,43 +345,6 @@ impl FilterSection {
             }
         }
     }
-}
-
-fn collect_desired(base_facets: &[Facet], filter: &AppFilter) -> Vec<DesiredFacet> {
-    let mut desired = Vec::new();
-
-    for kind in UI_FACETS {
-        let Some(base) = base_facets.iter().find(|facet| facet.kind == kind) else {
-            continue;
-        };
-
-        let base_options: Vec<_> = base
-            .options
-            .iter()
-            .filter(|option| option.count > 0 || filter.is_selected(kind, &option.value))
-            .collect();
-
-        if base_options.len() < 2 {
-            continue;
-        }
-
-        let options = base_options
-            .iter()
-            .map(|option| DesiredOption {
-                value: option.value.clone(),
-                text: option_text(kind, &option.value, &option.label),
-                selected: filter.is_selected(kind, &option.value),
-            })
-            .collect();
-
-        desired.push(DesiredFacet {
-            kind,
-            title: facet_title(kind),
-            options,
-        });
-    }
-
-    desired
 }
 
 #[derive(Clone)]
