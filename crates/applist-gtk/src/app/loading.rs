@@ -1,19 +1,13 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread::spawn;
 
 use adw::prelude::*;
-use applist_core::desktop::{
-    AppSizes, app_sizes, applications_without_packages, current_desktops,
-    doctor_report_with_health, list_overrides, package_names_for,
-};
+use applist_core::desktop::{AppSizes, DesktopEntry};
+use applist_shell::tasks::{self, IconPrewarmer};
 
-use applist_shell::view::{build_view_cache, compute_view};
-
-use crate::app::{
-    DetailsReady, Loaded, Msg, Scope, Ui, ViewData, current_query, refresh_view_data, request_view,
-};
+use crate::app::{DetailsReady, Loaded, Ui, current_query, refresh_view_data, request_view};
 use crate::features::applications::show_loading as show_applications_loading;
 use crate::features::details::refresh_open_details;
 use crate::features::doctor::{refresh_doctor, show_loading as show_doctor_loading};
@@ -73,122 +67,16 @@ pub fn show_loading_skeleton(ui: &Ui) {
 }
 
 pub fn spawn_load(ui: &Ui) {
+    let query = current_query(ui);
+    let job = tasks::begin_load(&mut ui.state.borrow_mut(), query);
     let tx = ui.tx.clone();
-    let (load_id, filter, overview_filter, query, filter_revision, index_generation, prior_sizes) = {
-        let mut state = ui.state.borrow_mut();
+    let prewarm_icons: IconPrewarmer = Arc::new(|paths, size| predecode_icons(paths, size));
 
-        state.load_generation = state.load_generation.wrapping_add(1);
-        state.loaded = false;
-        state.diagnostics_ready = false;
-        state.report = None;
-        state.health.clear();
-        state.sizes_loaded = false;
-        state.sizes_pending = false;
-        state.index_generation = state.index_generation.wrapping_add(1);
-        state.view_generation = state.view_generation.wrapping_add(1);
-        state.view_cache = None;
-
-        let filter = state.effective_filter(Scope::Applications);
-        let overview_filter = state.effective_filter(Scope::Overview);
-
-        (
-            state.load_generation,
-            filter,
-            overview_filter,
-            current_query(ui),
-            state.filter_revision,
-            state.index_generation,
-            state.sizes.clone(),
-        )
-    };
-
-    spawn(move || {
-        trace::mark("load: start");
-
-        let mut apps = Arc::new(applications_without_packages());
-        let desktops = current_desktops();
-        let icons = collect_icons(&apps);
-        let cache = Arc::new(build_view_cache(
-            index_generation,
-            apps.clone(),
-            &desktops,
-            &[],
-            prior_sizes,
-        ));
-        let computed = compute_view(&cache, &filter, &overview_filter, &query);
-        let overview_icons: Vec<PathBuf> = computed
-            .overview_indices
-            .iter()
-            .take(12)
-            .filter_map(|&index| icons.get(&apps[index].id).cloned())
-            .collect();
-
-        predecode_icons(overview_icons, 54);
-
-        let all_icons: Vec<PathBuf> = icons.values().cloned().collect();
-
-        trace::mark("load: fast snapshot ready");
-
-        let loaded = Loaded {
-            apps: apps.clone(),
-            desktops: desktops.clone(),
-            icons,
-            view: computed,
-            cache,
-            filter_revision,
-            query,
-        };
-
-        if tx.send_blocking(Msg::Loaded { load_id, loaded }).is_err() {
-            return;
-        }
-
-        trace::mark("load: fast snapshot sent");
-
-        spawn(move || predecode_icons(all_icons, 64));
-
-        let packages = package_names_for(&apps);
-        trace::mark("load: packages ready");
-
-        for app in Arc::make_mut(&mut apps).iter_mut() {
-            app.package_name = packages.get(&app.path).cloned();
-        }
-
-        let overrides = list_overrides();
-        let (report, health) = doctor_report_with_health(&apps, &desktops, &overrides);
-        let details = DetailsReady {
-            packages,
-            overrides,
-            report,
-            health,
-        };
-
-        let _ = tx.send_blocking(Msg::DetailsReady { load_id, details });
-        trace::mark("load: details sent");
-    });
+    trace::mark("load: start");
+    tasks::spawn_load(tx, job, prewarm_icons);
 }
 
-fn collect_icons(apps: &[applist_core::desktop::DesktopEntry]) -> HashMap<String, PathBuf> {
-    let mut icons = HashMap::new();
-
-    for app in apps {
-        let Some(icon) = app.icon.as_deref().map(|value| value.trim()) else {
-            continue;
-        };
-        let path = Path::new(icon);
-
-        if path.is_absolute() && path.is_file() {
-            icons.insert(app.id.clone(), path.to_path_buf());
-        }
-    }
-
-    icons
-}
-
-fn resolve_gtk_icons(
-    apps: &[applist_core::desktop::DesktopEntry],
-    icons: &mut HashMap<String, PathBuf>,
-) {
+fn resolve_gtk_icons(apps: &[DesktopEntry], icons: &mut HashMap<String, PathBuf>) {
     let Some(display) = gtk::gdk::Display::default() else {
         return;
     };
@@ -237,82 +125,29 @@ fn resolve_gtk_icons(
     }
 }
 
-pub fn apply_loaded(ui: &Ui, load_id: u64, loaded: Loaded) {
-    let apps = loaded.apps;
-    let mut icons = loaded.icons;
-    resolve_gtk_icons(&apps, &mut icons);
+pub fn apply_loaded(ui: &Ui, load_id: u64, mut loaded: Loaded) {
+    resolve_gtk_icons(&loaded.apps, &mut loaded.icons);
 
     let overview_icons: Vec<PathBuf> = loaded
         .view
         .overview_indices
         .iter()
         .take(12)
-        .filter_map(|&index| icons.get(&apps[index].id).cloned())
+        .filter_map(|&index| loaded.icons.get(&loaded.apps[index].id).cloned())
         .collect();
     predecode_icons(overview_icons, 54);
 
-    let all_icons: Vec<PathBuf> = icons.values().cloned().collect();
+    let all_icons: Vec<PathBuf> = loaded.icons.values().cloned().collect();
     spawn(move || predecode_icons(all_icons, 64));
 
-    let app_index = apps
-        .iter()
-        .enumerate()
-        .map(|(index, app)| (app.id.clone(), index))
-        .collect();
     let query = current_query(ui);
-    let applied = {
-        let mut state = ui.state.borrow_mut();
-
-        if !state.is_current_load(load_id) {
-            return;
-        }
-
-        let filter_matches =
-            state.filter_revision == loaded.filter_revision && query == loaded.query;
-        let data_generation = state.data_generation.wrapping_add(1);
-
-        state.apps = apps.clone();
-        state.app_index = app_index;
-        state.desktops = loaded.desktops;
-        state.overrides = Arc::new(Vec::new());
-        state.report = None;
-        state.health.clear();
-        state.icons = icons;
-        state.loaded = true;
-        state.diagnostics_ready = false;
-        state.data_generation = data_generation;
-
-        if loaded.cache.generation == state.index_generation {
-            state.view_cache = Some(loaded.cache);
-        }
-
-        if !filter_matches {
-            state.view = None;
-            false
-        } else {
-            let filter_revision = state.filter_revision;
-
-            state.rendered_apps_revision = filter_revision;
-            state.rendered_overview_generation = data_generation;
-            state.view = Some(ViewData {
-                filter_revision,
-                data_generation,
-                apps,
-                app_indices: loaded.view.app_indices,
-                total: loaded.view.total,
-                search_indices: loaded.view.search_indices,
-                search_total: loaded.view.search_total,
-                facets: loaded.view.facets,
-                base_facets: loaded.view.base_facets,
-                overview_indices: loaded.view.overview_indices,
-                overview_hidden: loaded.view.overview_hidden,
-                problem_count: 0,
-            });
-            true
-        }
-    };
+    let applied = tasks::apply_loaded(&mut ui.state.borrow_mut(), load_id, loaded, &query);
 
     trace::mark("ui: loaded applied");
+
+    let Some(applied) = applied else {
+        return;
+    };
 
     if !applied {
         refresh_open_details(ui);
@@ -332,38 +167,12 @@ pub fn apply_loaded(ui: &Ui, load_id: u64, loaded: Loaded) {
 
 /// Resolves installed sizes in the background for size badges and ordering.
 pub fn request_sizes(ui: &Ui) {
-    let (load_id, apps) = {
-        let mut state = ui.state.borrow_mut();
-
-        if state.sizes_loaded || state.sizes_pending || !state.loaded || !state.diagnostics_ready {
-            return;
-        }
-
-        state.sizes_pending = true;
-        (state.load_generation, state.apps.clone())
-    };
-    let tx = ui.tx.clone();
-
-    spawn(move || {
-        let sizes = app_sizes(&apps);
-        let _ = tx.send_blocking(Msg::SizesReady { load_id, sizes });
-    });
+    tasks::request_sizes(ui.tx.clone(), &mut ui.state.borrow_mut());
 }
 
 pub fn apply_sizes(ui: &Ui, load_id: u64, sizes: AppSizes) {
-    {
-        let mut state = ui.state.borrow_mut();
-
-        if !state.is_current_load(load_id) {
-            return;
-        }
-
-        state.sizes = Arc::new(sizes);
-        state.sizes_loaded = true;
-        state.sizes_pending = false;
-        state.index_generation = state.index_generation.wrapping_add(1);
-        state.data_generation = state.data_generation.wrapping_add(1);
-        state.view_cache = None;
+    if !tasks::apply_sizes(&mut ui.state.borrow_mut(), load_id, sizes) {
+        return;
     }
 
     // Overview cards are cached, and size badges are only created with the card.
@@ -372,34 +181,8 @@ pub fn apply_sizes(ui: &Ui, load_id: u64, sizes: AppSizes) {
 }
 
 pub fn apply_details(ui: &Ui, load_id: u64, details: DetailsReady) {
-    let problem_count = details.report.problem_count();
-
-    {
-        let mut state = ui.state.borrow_mut();
-
-        if !state.is_current_load(load_id) {
-            return;
-        }
-
-        let apps = Arc::make_mut(&mut state.apps);
-
-        for app in apps.iter_mut() {
-            app.package_name = details.packages.get(&app.path).cloned();
-        }
-
-        state.overrides = Arc::new(details.overrides);
-        state.report = Some(Arc::new(details.report));
-        state.health = details.health;
-        state.diagnostics_ready = true;
-        state.index_generation = state.index_generation.wrapping_add(1);
-        state.view_cache = None;
-
-        let apps = state.apps.clone();
-
-        if let Some(view) = state.view.as_mut() {
-            view.apps = apps;
-            view.problem_count = problem_count;
-        }
+    if !tasks::apply_details(&mut ui.state.borrow_mut(), load_id, details) {
+        return;
     }
 
     trace::mark("ui: details applied");

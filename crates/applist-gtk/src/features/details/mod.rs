@@ -5,12 +5,13 @@ use std::thread::spawn;
 use adw::prelude::*;
 use adw::{ActionRow, ExpanderRow, NavigationPage, PreferencesGroup};
 use applist_core::desktop::{
-    AppMetadata, DesktopEntry, MenuHide, describe_app, kind_description, menu_hide_reason,
+    AppMetadata, DesktopEntry, MenuHide, kind_description, menu_hide_reason,
 };
+use applist_shell::tasks;
 use gtk::glib::WeakRef;
 use gtk::{Box, Builder, Button, Image, Label};
 
-use crate::app::{Msg, Ui};
+use crate::app::Ui;
 use crate::features::actions::{ask_confirmation, begin_uninstall, launch_app, toggle_visibility};
 use crate::widgets::{app_display_name, apply_named_icon, clear_box};
 
@@ -56,24 +57,7 @@ pub fn open_details(ui: &Ui, app: &DesktopEntry) {
         nav.push(&page);
     }
 
-    let needs_fetch = {
-        let mut state = ui.state.borrow_mut();
-        !state.metadata.contains_key(&app.id) && state.metadata_pending.insert(app.id.clone())
-    };
-
-    if needs_fetch {
-        let tx = ui.tx.clone();
-        let app_request = app.clone();
-
-        spawn(move || {
-            let metadata = describe_app(&app_request);
-
-            let _ = tx.send_blocking(Msg::DetailsMetadata {
-                app_id: app_request.id.clone(),
-                metadata,
-            });
-        });
-    }
+    tasks::request_metadata(ui.tx.clone(), &mut ui.state.borrow_mut(), app.clone());
 }
 
 pub fn refresh_open_details(ui: &Ui) {

@@ -126,6 +126,7 @@ name = "applist-shell"
 version = "0.1.0"
 dependencies = [
  "applist-core",
+ "async-channel",
  "serde",
  "serde_json",
 ]

@@ -5,7 +5,6 @@ mod view;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -13,6 +12,7 @@ use adw::{
     Application, ApplicationWindow, NavigationPage, NavigationView, ToastOverlay, ViewStack,
 };
 use applist_core::desktop::AppWatcher;
+use applist_shell::tasks;
 use async_channel::unbounded;
 use gtk::glib::{MainContext, timeout_add_local_once};
 use gtk::{Box, Builder, Button, Revealer, ScrolledWindow, ToggleButton};
@@ -339,11 +339,7 @@ fn handle_message(ui: &Ui, message: Msg) {
         } => apply_view(ui, load_id, generation, view, cache),
         Msg::SizesReady { load_id, sizes } => apply_sizes(ui, load_id, sizes),
         Msg::DetailsMetadata { app_id, metadata } => {
-            {
-                let mut state = ui.state.borrow_mut();
-                state.metadata_pending.remove(&app_id);
-                state.metadata.insert(app_id.clone(), metadata);
-            }
+            tasks::apply_metadata(&mut ui.state.borrow_mut(), &app_id, metadata);
 
             if ui
                 .details
@@ -375,17 +371,7 @@ fn handle_message(ui: &Ui, message: Msg) {
         } => {
             toast(ui, &message);
 
-            {
-                let mut state = ui.state.borrow_mut();
-                state.data_generation = state.data_generation.wrapping_add(1);
-
-                if let Some(app) = Arc::make_mut(&mut state.apps)
-                    .iter_mut()
-                    .find(|app| app.id == app_id)
-                {
-                    app.no_display = hidden;
-                }
-            }
+            tasks::apply_visibility(&mut ui.state.borrow_mut(), &app_id, hidden);
 
             request_view(ui);
             refresh_open_details(ui);
