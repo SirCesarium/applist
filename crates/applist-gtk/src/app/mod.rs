@@ -148,9 +148,12 @@ pub fn activate(app: &Application) {
     };
 
     if let Some(settings) = gtk::Settings::default() {
+        applist_core::desktop::set_icon_theme(settings.gtk_icon_theme_name().as_deref());
+
         let ui_theme = ui.clone();
 
-        settings.connect_notify_local(Some("gtk-icon-theme-name"), move |_, _| {
+        settings.connect_notify_local(Some("gtk-icon-theme-name"), move |settings, _| {
+            applist_core::desktop::set_icon_theme(settings.gtk_icon_theme_name().as_deref());
             crate::widgets::clear_icon_caches();
             applist_core::desktop::clear_icon_caches();
             spawn_load(&ui_theme);
