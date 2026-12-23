@@ -1,0 +1,10 @@
+[package]
+name = "applist-shell"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+applist-core.workspace = true
+async-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true

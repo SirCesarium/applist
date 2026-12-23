@@ -121,6 +121,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "applist-shell"
+version = "0.1.0"
+dependencies = [
+ "applist-core",
+ "async-channel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

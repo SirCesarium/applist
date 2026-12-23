@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/cli", "crates/core", "crates/applist-gtk"]
+members = ["crates/cli", "crates/core", "crates/applist-gtk", "crates/applist-shell"]
 resolver = "3"
 
 [workspace.package]
@@ -31,6 +31,9 @@ console = "0.16"
 
 # cli + applist-gtk
 applist-core = { path = "crates/core" }
+
+# applist-gtk + applist-shell
+applist-shell = { path = "crates/applist-shell" }
 
 # applist-gtk
 async-channel = "2"
