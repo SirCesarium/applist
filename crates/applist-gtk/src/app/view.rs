@@ -2,78 +2,13 @@ use std::sync::Arc;
 use std::thread::spawn;
 
 use adw::prelude::*;
-use applist_core::desktop::{
-    AppFilter, AppSizes, DesktopEntry, DoctorReport, FacetKind, Health, OwnedFilterIndex,
-};
+use applist_shell::view::{build_view_cache, collect_problem_count, compute_view};
 
-use crate::app::{ComputedView, Msg, Scope, Ui, ViewCache, ViewData};
+use crate::app::{Msg, Scope, Ui, ViewCache, ViewData};
 use crate::features::applications::refresh_applications;
-use crate::features::filters::{active_facet_kinds, refresh_panels};
+use crate::features::filters::refresh_panels;
 use crate::features::overview::refresh_overview;
 use crate::features::search::refresh_search_if_visible;
-
-/// Builds the reusable index and the filter-independent overview data.
-pub(crate) fn build_view_cache(
-    generation: u64,
-    apps: Arc<Vec<DesktopEntry>>,
-    desktops: &[String],
-    health: &[Health],
-    sizes: Arc<AppSizes>,
-) -> ViewCache {
-    let index = OwnedFilterIndex::new(apps.clone(), desktops, health).with_sizes(sizes);
-    // The panel can surface any facet with an active selection, so the cache
-    // keeps base options for every facet up front.
-    let base_facets = index.facets(&AppFilter::new(), &FacetKind::ALL);
-    // Count only applist-hidden entries: NoDisplay set without a package Hidden flag.
-    let overview_hidden = apps
-        .iter()
-        .filter(|app| app.no_display && !app.is_hidden)
-        .count();
-
-    ViewCache {
-        generation,
-        apps,
-        index,
-        base_facets,
-        overview_hidden,
-    }
-}
-
-/// Computes filtered lists, search matches and facet counts from a cached index.
-pub(crate) fn compute_view(
-    cache: &ViewCache,
-    filter: &AppFilter,
-    overview_filter: &AppFilter,
-    query: &str,
-) -> ComputedView {
-    let (app_indices, facets) = cache
-        .index
-        .indices_and_facets(filter, &active_facet_kinds(filter));
-    let total = app_indices.len();
-
-    let mut search_filter = filter.clone();
-    search_filter.query = query.trim().to_string();
-    let search_indices = cache.index.matching_indices(&search_filter);
-    let search_total = search_indices.len();
-
-    let overview_indices: Vec<usize> = cache
-        .index
-        .matching_indices(overview_filter)
-        .into_iter()
-        .filter(|&index| !cache.apps[index].is_self())
-        .collect();
-
-    ComputedView {
-        app_indices: Arc::new(app_indices),
-        total,
-        search_indices: Arc::new(search_indices),
-        search_total,
-        facets,
-        base_facets: cache.base_facets.clone(),
-        overview_indices: Arc::new(overview_indices),
-        overview_hidden: cache.overview_hidden,
-    }
-}
 
 pub(crate) fn current_query(ui: &Ui) -> String {
     ui.search()
@@ -247,8 +182,4 @@ pub fn apply_view(
     }
 
     crate::features::preferences::sync_if_built(ui);
-}
-
-fn collect_problem_count(report: Option<&DoctorReport>) -> usize {
-    report.map_or(0, DoctorReport::problem_count)
 }

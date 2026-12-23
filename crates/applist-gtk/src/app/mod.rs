@@ -45,8 +45,7 @@ pub(crate) use loading::{
 };
 pub(crate) use preferences::save_soon as save_preferences;
 pub use state::{
-    ComputedView, DetailsReady, LazyPages, Loaded, Msg, Scope, State, Ui, ViewCache, ViewData,
-    default_filter,
+    DetailsReady, LazyPages, Loaded, Msg, Scope, State, Ui, ViewCache, ViewData, default_filter,
 };
 pub(crate) use view::apply_view;
 pub(crate) use view::{current_query, refresh_view_data};

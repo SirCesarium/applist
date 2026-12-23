@@ -9,7 +9,8 @@ use applist_core::desktop::{
     doctor_report_with_health, list_overrides, package_names_for,
 };
 
-use crate::app::view::{build_view_cache, compute_view};
+use applist_shell::view::{build_view_cache, compute_view};
+
 use crate::app::{
     DetailsReady, Loaded, Msg, Scope, Ui, ViewData, current_query, refresh_view_data, request_view,
 };

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use adw::StatusPage;
 use adw::prelude::*;
 use applist_core::desktop::{AppSort, DesktopEntry, SortKey};
+use applist_shell::state::SORT_KEYS;
 use gtk::gio;
 use gtk::glib;
 use gtk::glib::{BoxedAnyObject, WeakRef, clone};
@@ -16,9 +17,6 @@ use gtk::{
 use crate::app::{Scope, Ui, request_view, save_preferences};
 use crate::features::filters::refresh_filter_buttons;
 use crate::widgets::{app_card, boxed_factory, replace_items, skeleton_app_card};
-
-/// Sort keys exposed in the GTK sort menu.
-pub(crate) const SORT_KEYS: [SortKey; 3] = [SortKey::Name, SortKey::Health, SortKey::Size];
 
 /// Returns the themed sort icon whose arrow matches the direction.
 ///
