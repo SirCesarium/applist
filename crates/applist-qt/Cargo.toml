@@ -1,0 +1,10 @@
+[package]
+name = "applist-qt"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cxx-qt-lib.workspace = true
+
+[build-dependencies]
+cxx-qt-build = "0.10"
