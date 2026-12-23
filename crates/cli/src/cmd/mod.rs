@@ -20,13 +20,21 @@ use console::style;
 
 #[derive(Subcommand)]
 pub enum Commands {
+    /// List installed applications
     List(list::List),
+    /// Show full details for an application
     Info(info::Info),
+    /// Search installed applications
     Search(search::Search),
+    /// Show or open an application's icon
     Icon(icon::Icon),
+    /// Hide or show an application
     Visibility(visibility::Visibility),
+    /// Manage overrides created by applist
     Overrides(overrides::Overrides),
+    /// Launch an application or one of its desktop actions
     Launch(launch::Launch),
+    /// Uninstall an application
     Uninstall(uninstall::Uninstall),
     /// Diagnose hidden apps, broken launch commands and missing icons
     Doctor(doctor::Doctor),
