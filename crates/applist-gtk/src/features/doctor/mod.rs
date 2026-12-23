@@ -1,17 +1,17 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::thread::spawn;
 
 use adw::ActionRow;
 use adw::ViewStackPage;
 use adw::prelude::*;
-use applist_core::desktop::{DoctorReport, FixOutcome, IssueSeverity, apply_fixes};
+use applist_core::desktop::{DoctorReport, IssueSeverity};
+use applist_shell::actions;
 use gtk::gio;
 use gtk::glib::{BoxedAnyObject, WeakRef};
 use gtk::{Builder, Button, Label, ListView, NoSelection, PolicyType, ScrolledWindow};
 
-use crate::app::{Msg, Ui};
+use crate::app::Ui;
 use crate::features::actions::{ask_confirmation_with_extra, toast};
 use crate::widgets::{
     boxed_factory, clean_banner, issue_row, orphan_row, replace_items, skeleton_problem_row,
@@ -156,18 +156,7 @@ fn start_autofix(ui: &Ui) {
         true,
         Some(scroller.upcast()),
         move || {
-            let tx = ui_confirm.tx.clone();
-
-            spawn(move || {
-                let outcomes = apply_fixes(&report);
-                let failed = outcomes
-                    .iter()
-                    .filter(|outcome| outcome.result.is_err())
-                    .count();
-                let message = summarize_fixes(&outcomes, failed);
-
-                let _ = tx.send_blocking(Msg::DoctorFixed { message });
-            });
+            actions::spawn_doctor_fix(ui_confirm.tx.clone(), report.clone());
         },
     );
 }
@@ -197,17 +186,6 @@ fn orphan_list(report: &Arc<DoctorReport>) -> ListView {
         .factory(&factory)
         .css_classes(["boxed-list"])
         .build()
-}
-
-fn summarize_fixes(outcomes: &[FixOutcome], failed: usize) -> String {
-    if failed == 0 {
-        format!("Applied {} autofix(es).", outcomes.len())
-    } else {
-        format!(
-            "Applied {} autofix(es); {failed} failed.",
-            outcomes.len() - failed
-        )
-    }
 }
 
 pub fn show_loading(ui: &Ui) {

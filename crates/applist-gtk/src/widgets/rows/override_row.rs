@@ -1,11 +1,10 @@
-use std::thread::spawn;
-
-use crate::app::{Msg, Ui};
+use crate::app::Ui;
 use crate::features::actions::ask_confirmation;
 use crate::widgets::common::{app_image, label};
 use crate::widgets::format::app_display_name;
 use adw::prelude::*;
-use applist_core::desktop::{AppOverride, OverrideRemoval, remove_override};
+use applist_core::desktop::AppOverride;
+use applist_shell::actions;
 use gtk::{Align, Box, Button, Image, Orientation, Widget};
 
 pub fn override_row(ui: &Ui, entry: &AppOverride) -> Widget {
@@ -69,38 +68,11 @@ pub fn override_row(ui: &Ui, entry: &AppOverride) -> Widget {
             "Remove",
             true,
             move || {
-                let tx = ui_confirm.tx.clone();
-                let entry = entry_for_remove.clone();
-
-                spawn(move || {
-                    let message = match remove_override(&entry) {
-                        Ok(removal) => format_removal(&entry.id, &removal),
-                        Err(error) => format!("Could not remove {}: {error}", entry.id),
-                    };
-
-                    let _ = tx.send_blocking(Msg::ActionDone {
-                        message,
-                        reload: true,
-                    });
-                });
+                actions::spawn_remove_override(ui_confirm.tx.clone(), entry_for_remove.clone());
             },
         );
     });
     container.append(&remove);
 
     container.upcast()
-}
-
-fn format_removal(id: &str, removal: &OverrideRemoval) -> String {
-    match removal {
-        OverrideRemoval::DeletedOverride(path) => {
-            format!("Removed override {id} ({})", path.display())
-        }
-        OverrideRemoval::RestoredInPlace { path, previous } => {
-            format!(
-                "Restored {id} ({path} edited in place; previous NoDisplay: {previous})",
-                path = path.display()
-            )
-        }
-    }
 }

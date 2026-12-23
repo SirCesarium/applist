@@ -1,13 +1,11 @@
 use std::cell::RefCell;
-use std::thread::spawn;
 
 use adw::prelude::*;
 use adw::{ActionRow, AlertDialog, ExpanderRow, ResponseAppearance, Toast};
-use applist_core::desktop::{
-    DesktopEntry, ElevationPolicy, UninstallPlan, execute_uninstall, remove_overrides_for,
-};
+use applist_core::desktop::{DesktopEntry, UninstallPlan};
+use applist_shell::actions;
 
-use crate::app::{Msg, Ui};
+use crate::app::Ui;
 use crate::widgets::app_display_name;
 
 pub fn show_uninstall_dialog(ui: &Ui, app: DesktopEntry, plan: UninstallPlan, command: String) {
@@ -76,36 +74,8 @@ pub fn show_uninstall_dialog(ui: &Ui, app: DesktopEntry, plan: UninstallPlan, co
 
         let tx = ui_response.tx.clone();
         let plan = plan_for_run.clone();
-        let package = plan.package.clone();
-        let affected = plan.affected.clone();
 
-        spawn(move || {
-            let message = match execute_uninstall(&plan, ElevationPolicy::gui()) {
-                Ok(_) => {
-                    let failures: Vec<String> = remove_overrides_for(&affected)
-                        .into_iter()
-                        .filter_map(|(id, result)| {
-                            result.err().map(|error| format!("{id}: {error}"))
-                        })
-                        .collect();
-
-                    if failures.is_empty() {
-                        format!("Uninstalled {package}.")
-                    } else {
-                        format!(
-                            "Uninstalled {package}, but could not remove overrides: {}",
-                            failures.join("; ")
-                        )
-                    }
-                }
-                Err(error) => format!("Uninstall failed: {error}"),
-            };
-
-            let _ = tx.send_blocking(Msg::ActionDone {
-                message,
-                reload: true,
-            });
-        });
+        actions::spawn_execute_uninstall(tx, plan);
     });
 
     if let Some(window) = ui.window.upgrade() {
