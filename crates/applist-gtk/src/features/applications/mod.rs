@@ -18,17 +18,9 @@ use crate::app::{Scope, Ui, request_view, save_preferences};
 use crate::features::filters::refresh_filter_buttons;
 use crate::widgets::{app_card, boxed_factory, replace_items, skeleton_app_card};
 
-/// Returns the themed sort icon whose arrow matches the direction.
-///
-/// Reversal-Papirus ships `view-sort-ascending-symbolic` and
-/// `view-sort-descending-symbolic` swapped relative to the standard naming, so
-/// map the names to the arrow direction the active theme actually draws.
+/// Returns the themed sort icon for the requested direction.
 pub(crate) fn sort_icon_name(descending: bool) -> &'static str {
-    let swapped = gtk::Settings::default()
-        .and_then(|settings| settings.gtk_icon_theme_name())
-        .is_some_and(|name| name.as_str() == "Reversal-Papirus");
-
-    if descending != swapped {
+    if descending {
         "view-sort-descending-symbolic"
     } else {
         "view-sort-ascending-symbolic"

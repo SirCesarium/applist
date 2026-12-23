@@ -597,7 +597,7 @@ mod tests {
     fn rejects_nix_entries_from_system_profiles() {
         for path in [
             "/run/current-system/sw/share/applications/demo.desktop",
-            "/etc/profiles/per-user/cesar/share/applications/demo.desktop",
+            "/etc/profiles/per-user/user/share/applications/demo.desktop",
         ] {
             let app = entry("demo", Source::Package(PackageManager::Nix), None, path);
             let error = plan_uninstall(&app, from_ref(&app), false).unwrap_err();

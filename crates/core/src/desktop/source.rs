@@ -426,8 +426,8 @@ mod tests {
 
     #[test]
     fn detects_sources_from_paths_with_precedence() {
-        let home = Path::new("/home/cesar");
-        let data_home = Path::new("/home/cesar/.local/share");
+        let home = Path::new("/home/user");
+        let data_home = Path::new("/home/user/.local/share");
         let data_dirs = [
             PathBuf::from("/var/lib/flatpak/exports/share"),
             PathBuf::from("/usr/share"),
@@ -439,11 +439,11 @@ mod tests {
                 Source::Package(PackageManager::Flatpak),
             ),
             (
-                "/home/cesar/.local/share/flatpak/exports/share/applications/org.example.App.desktop",
+                "/home/user/.local/share/flatpak/exports/share/applications/org.example.App.desktop",
                 Source::Package(PackageManager::Flatpak),
             ),
             (
-                "/home/cesar/.local/share/flatpak/app/org.example.App/current/active/export/share/applications/org.example.App.desktop",
+                "/home/user/.local/share/flatpak/app/org.example.App/current/active/export/share/applications/org.example.App.desktop",
                 Source::Package(PackageManager::Flatpak),
             ),
             (
@@ -455,7 +455,7 @@ mod tests {
                 Source::Package(PackageManager::Nix),
             ),
             (
-                "/etc/profiles/per-user/cesar/share/applications/firefox.desktop",
+                "/etc/profiles/per-user/user/share/applications/firefox.desktop",
                 Source::Package(PackageManager::Nix),
             ),
             (
@@ -463,11 +463,11 @@ mod tests {
                 Source::Package(PackageManager::Nix),
             ),
             (
-                "/home/cesar/.nix-profile/share/applications/firefox.desktop",
+                "/home/user/.nix-profile/share/applications/firefox.desktop",
                 Source::Package(PackageManager::Nix),
             ),
             (
-                "/home/cesar/.local/share/applications/local.desktop",
+                "/home/user/.local/share/applications/local.desktop",
                 Source::Local,
             ),
             (
@@ -499,7 +499,7 @@ mod tests {
         let source = source_for_path_in(
             Path::new("/usr/share/applications/vim.desktop"),
             None,
-            Some(Path::new("/home/cesar/.local/share")),
+            Some(Path::new("/home/user/.local/share")),
             &data_dirs,
             None,
         );
