@@ -1,11 +1,10 @@
 use applist_core::desktop::{AppFilter, FacetKind};
 
-pub(crate) const UI_FACETS: [FacetKind; 3] =
-    [FacetKind::Status, FacetKind::Type, FacetKind::Health];
+pub const UI_FACETS: [FacetKind; 3] = [FacetKind::Status, FacetKind::Type, FacetKind::Health];
 
 /// Facets the panel must render: the always-visible ones plus any facet with an
 /// active selection, so filters set from shortcuts can always be cleared.
-pub(crate) fn active_facet_kinds(filter: &AppFilter) -> Vec<FacetKind> {
+pub fn active_facet_kinds(filter: &AppFilter) -> Vec<FacetKind> {
     let mut kinds = UI_FACETS.to_vec();
 
     for kind in FacetKind::ALL {
@@ -17,7 +16,7 @@ pub(crate) fn active_facet_kinds(filter: &AppFilter) -> Vec<FacetKind> {
     kinds
 }
 
-pub(crate) fn facet_title(kind: FacetKind) -> &'static str {
+pub fn facet_title(kind: FacetKind) -> &'static str {
     match kind {
         FacetKind::Status => "Menu visibility",
         FacetKind::Type => "Type",
@@ -26,7 +25,7 @@ pub(crate) fn facet_title(kind: FacetKind) -> &'static str {
     }
 }
 
-pub(crate) fn option_text(kind: FacetKind, value: &str, fallback: &str) -> String {
+pub fn option_text(kind: FacetKind, value: &str, fallback: &str) -> String {
     let value_lower = value.trim().to_ascii_lowercase();
 
     let text = match (kind, value_lower.as_str()) {
@@ -57,4 +56,24 @@ pub(crate) fn option_text(kind: FacetKind, value: &str, fallback: &str) -> Strin
     };
 
     text.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_facets_include_selected_extra_facets() {
+        let filter = AppFilter::new().with_facet(FacetKind::Kind, ["flatpak"]);
+
+        let kinds = active_facet_kinds(&filter);
+
+        assert!(kinds.starts_with(&UI_FACETS));
+        assert!(kinds.contains(&FacetKind::Kind));
+    }
+
+    #[test]
+    fn option_text_falls_back_for_unknown_values() {
+        assert_eq!(option_text(FacetKind::Type, "custom", "Custom"), "Custom");
+    }
 }

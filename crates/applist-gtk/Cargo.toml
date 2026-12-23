@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 async-channel.workspace = true
 applist-core.workspace = true
+applist-shell.workspace = true
 gtk.workspace = true
 adw.workspace = true
 serde.workspace = true

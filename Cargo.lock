@@ -113,6 +113,7 @@ name = "applist-gtk"
 version = "0.1.0"
 dependencies = [
  "applist-core",
+ "applist-shell",
  "async-channel",
  "gtk4",
  "libadwaita",

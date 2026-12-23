@@ -1,5 +1,3 @@
-mod options;
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -12,7 +10,7 @@ use gtk::{Align, Box, Button, Label, Orientation, Revealer, ToggleButton};
 
 use crate::app::{Scope, Ui, default_filter, request_view, save_preferences};
 
-pub(crate) use options::{UI_FACETS, active_facet_kinds, facet_title, option_text};
+pub(crate) use applist_shell::facets::{UI_FACETS, active_facet_kinds, facet_title, option_text};
 
 struct PanelOption {
     kind: FacetKind,
