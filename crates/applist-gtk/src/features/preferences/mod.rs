@@ -227,33 +227,13 @@ impl FilterSection {
                     }
 
                     let active = check.is_active();
-                    let changed = {
-                        let mut state = ui_click.state.borrow_mut();
-
-                        if state.follows_other_filter(Scope::Overview) {
-                            false
-                        } else {
-                            let mut values: Vec<String> = state
-                                .own_filter(Scope::Overview)
-                                .selections(kind)
-                                .iter()
-                                .filter(|selected| !selected.eq_ignore_ascii_case(&value))
-                                .cloned()
-                                .collect();
-
-                            if active {
-                                values.push(value.clone());
-                            }
-
-                            if values.is_empty() {
-                                state.own_filter_mut(Scope::Overview).clear(kind);
-                            } else {
-                                state.own_filter_mut(Scope::Overview).select(kind, values);
-                            }
-
-                            true
-                        }
-                    };
+                    let changed = commands::set_facet_value(
+                        &mut ui_click.state.borrow_mut(),
+                        Scope::Overview,
+                        kind,
+                        &value,
+                        active,
+                    );
 
                     if !changed {
                         return;
@@ -465,17 +445,11 @@ pub(crate) fn connect_preferences(ui: &Ui) {
             }
 
             let follow = row.is_active();
-            let changed = {
-                let mut state = ui_changed.state.borrow_mut();
-
-                if commands::overview_follows_applications(&state) == follow {
-                    false
-                } else {
-                    state.set_follow_sort(Scope::Overview, follow);
-                    state.set_follow_filter(Scope::Overview, follow);
-                    true
-                }
-            };
+            let changed = commands::set_scope_follow(
+                &mut ui_changed.state.borrow_mut(),
+                Scope::Overview,
+                follow,
+            );
 
             if !changed {
                 return;
@@ -490,23 +464,16 @@ pub(crate) fn connect_preferences(ui: &Ui) {
     connect_visibility_switch(
         ui,
         preferences.show_overrides.upgrade(),
-        |state| state.show_overrides,
-        |state, active| state.show_overrides = active,
+        commands::set_show_overrides,
     );
     connect_visibility_switch(
         ui,
         preferences.show_problems.upgrade(),
-        |state| state.show_problems,
-        |state, active| state.show_problems = active,
+        commands::set_show_problems,
     );
 }
 
-fn connect_visibility_switch(
-    ui: &Ui,
-    row: Option<SwitchRow>,
-    get: fn(&State) -> bool,
-    set: fn(&mut State, bool),
-) {
+fn connect_visibility_switch(ui: &Ui, row: Option<SwitchRow>, set: fn(&mut State, bool) -> bool) {
     let Some(row) = row else {
         return;
     };
@@ -518,16 +485,7 @@ fn connect_visibility_switch(
         }
 
         let active = row.is_active();
-        let changed = {
-            let mut state = ui_changed.state.borrow_mut();
-
-            if get(&state) == active {
-                false
-            } else {
-                set(&mut state, active);
-                true
-            }
-        };
+        let changed = set(&mut ui_changed.state.borrow_mut(), active);
 
         if !changed {
             return;

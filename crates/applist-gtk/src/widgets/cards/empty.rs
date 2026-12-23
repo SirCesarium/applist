@@ -1,7 +1,9 @@
-use crate::app::{Scope, Ui, default_filter, request_view, save_preferences};
 use adw::StatusPage;
 use adw::prelude::*;
+use applist_shell::commands;
 use gtk::Button;
+
+use crate::app::{Scope, Ui, request_view, save_preferences};
 
 pub fn empty_applications_card(ui: &Ui) -> StatusPage {
     let status = StatusPage::builder()
@@ -17,17 +19,7 @@ pub fn empty_applications_card(ui: &Ui) -> StatusPage {
     reset.add_css_class("pill");
     let ui_reset = ui.clone();
     reset.connect_clicked(move |_| {
-        {
-            let mut state = ui_reset.state.borrow_mut();
-            let sort = state.own_sort(Scope::Applications);
-
-            state.set_follow_filter(Scope::Applications, false);
-            *state.own_filter_mut(Scope::Applications) = default_filter();
-            state
-                .own_filter_mut(Scope::Applications)
-                .set_sort(Some(sort));
-            state.set_own_filters_enabled(Scope::Applications, true);
-        }
+        commands::reset_scope_filter(&mut ui_reset.state.borrow_mut(), Scope::Applications);
 
         save_preferences(&ui_reset);
         crate::features::preferences::sync_if_built(&ui_reset);

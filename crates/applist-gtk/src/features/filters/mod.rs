@@ -4,6 +4,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use adw::{JustifyMode, WrapBox};
 use applist_core::desktop::FacetKind;
+use applist_shell::commands;
 use applist_shell::filters::panel_state;
 use applist_shell::filters::{
     FilterGroup as DesiredGroup, FilterOption as DesiredOption, collect_filter_groups,
@@ -12,7 +13,7 @@ use gtk::glib;
 use gtk::glib::{WeakRef, clone, idle_add_local_once};
 use gtk::{Align, Box, Button, Label, Orientation, Revealer, ToggleButton};
 
-use crate::app::{Scope, Ui, default_filter, request_view, save_preferences};
+use crate::app::{Scope, Ui, request_view, save_preferences};
 
 struct PanelOption {
     kind: FacetKind,
@@ -181,18 +182,8 @@ fn wire_panel(
         filter_toggle,
         move |_| {
             let desired = filter_toggle.is_active();
-            let changed = {
-                let mut state = ui_toggle.state.borrow_mut();
-
-                if state.follows_other_filter(scope) {
-                    false
-                } else if state.own_filters_enabled(scope) == desired {
-                    false
-                } else {
-                    state.set_own_filters_enabled(scope, desired);
-                    true
-                }
-            };
+            let changed =
+                commands::set_filters_enabled(&mut ui_toggle.state.borrow_mut(), scope, desired);
 
             if !changed {
                 return;
@@ -208,24 +199,7 @@ fn wire_panel(
 fn wire_reset(ui: &Ui, scope: Scope, reset: &Button) {
     let ui_reset = ui.clone();
     reset.connect_clicked(move |_| {
-        let changed = {
-            let mut state = ui_reset.state.borrow_mut();
-
-            if state.follows_other_filter(scope) {
-                false
-            } else {
-                let sort = state.own_sort(scope);
-                let mut filter = default_filter();
-                filter.set_sort(Some(sort));
-                *state.own_filter_mut(scope) = filter;
-                state.set_own_filters_enabled(scope, true);
-                true
-            }
-        };
-
-        if !changed {
-            return;
-        }
+        commands::reset_scope_filter(&mut ui_reset.state.borrow_mut(), scope);
 
         save_preferences(&ui_reset);
         crate::features::preferences::sync_if_built(&ui_reset);
@@ -384,30 +358,17 @@ fn build_option_toggle(
                 return;
             }
 
-            {
-                let mut state = ui_click.state.borrow_mut();
+            let active = toggle.is_active();
+            let changed = commands::set_facet_value(
+                &mut ui_click.state.borrow_mut(),
+                scope,
+                kind,
+                &value,
+                active,
+            );
 
-                if state.follows_other_filter(scope) {
-                    return;
-                }
-
-                let mut values: Vec<String> = state
-                    .own_filter(scope)
-                    .selections(kind)
-                    .iter()
-                    .filter(|selected| !selected.eq_ignore_ascii_case(&value))
-                    .cloned()
-                    .collect();
-
-                if toggle.is_active() {
-                    values.push(value.clone());
-                }
-
-                if values.is_empty() {
-                    state.own_filter_mut(scope).clear(kind);
-                } else {
-                    state.own_filter_mut(scope).select(kind, values);
-                }
+            if !changed {
+                return;
             }
 
             save_preferences(&ui_click);

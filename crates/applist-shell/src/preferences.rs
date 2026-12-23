@@ -237,6 +237,11 @@ fn preferences_to_loaded(preferences: &Preferences) -> LoadedPreferences {
 }
 
 /// Loads the persisted preferences, falling back to defaults on any read error.
+#[cfg(test)]
+pub(crate) fn defaults() -> LoadedPreferences {
+    preferences_to_loaded(&empty_preferences())
+}
+
 pub fn load() -> LoadedPreferences {
     let Some(path) = config_path() else {
         return preferences_to_loaded(&empty_preferences());

@@ -7,9 +7,7 @@ use async_channel::Sender;
 use gtk::Box;
 use gtk::glib::WeakRef;
 
-pub use applist_shell::state::{
-    DetailsReady, Loaded, Msg, Scope, State, ViewCache, ViewData, default_filter,
-};
+pub use applist_shell::state::{DetailsReady, Loaded, Msg, Scope, State, ViewCache, ViewData};
 
 use crate::features::applications::ApplicationsUi;
 use crate::features::details::DetailsUi;

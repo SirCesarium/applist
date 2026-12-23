@@ -155,8 +155,10 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        let preferences = preferences::load();
+        Self::from_loaded_preferences(preferences::load())
+    }
 
+    fn from_loaded_preferences(preferences: preferences::LoadedPreferences) -> Self {
         Self {
             apps: Arc::new(Vec::new()),
             desktops: Vec::new(),
@@ -194,6 +196,11 @@ impl State {
             view: None,
             view_cache: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_default() -> Self {
+        Self::from_loaded_preferences(preferences::defaults())
     }
 
     pub fn is_current_load(&self, load_id: u64) -> bool {
