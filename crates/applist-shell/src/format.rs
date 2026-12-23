@@ -17,6 +17,62 @@ pub fn app_card_subtitle(app: &DesktopEntry) -> String {
         .to_string()
 }
 
+/// Renders package-manager install timestamps as `Dec 20, 2026 · 19:48`.
+pub fn format_install_date(raw: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    let tokens: Vec<&str> = raw.split_whitespace().collect();
+    let Some(month) = tokens.iter().find_map(|token| {
+        MONTHS
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(token))
+            .copied()
+    }) else {
+        return raw.to_string();
+    };
+
+    let Some(time_index) = tokens.iter().position(|token| token.contains(':')) else {
+        return raw.to_string();
+    };
+    let time_parts: Vec<&str> = tokens[time_index].split(':').collect();
+    let Some(hour) = time_parts.first().and_then(|v| v.parse::<u32>().ok()) else {
+        return raw.to_string();
+    };
+    let Some(minute) = time_parts.get(1).and_then(|v| v.parse::<u32>().ok()) else {
+        return raw.to_string();
+    };
+    let meridiem = tokens
+        .get(time_index + 1)
+        .filter(|token| token.eq_ignore_ascii_case("AM") || token.eq_ignore_ascii_case("PM"))
+        .copied();
+    let hour = match meridiem {
+        Some(mark) if mark.eq_ignore_ascii_case("PM") && hour < 12 => hour + 12,
+        Some(mark) if mark.eq_ignore_ascii_case("AM") && hour == 12 => 0,
+        _ => hour,
+    };
+
+    let year = tokens.iter().find_map(|token| {
+        (token.len() == 4)
+            .then(|| token.parse::<u32>().ok())
+            .flatten()
+    });
+    let day = tokens.iter().find_map(|token| {
+        if token.len() > 2 {
+            return None;
+        }
+
+        let value = token.parse::<u32>().ok()?;
+        (1..=31).contains(&value).then_some(value)
+    });
+    let (Some(year), Some(day)) = (year, day) else {
+        return raw.to_string();
+    };
+
+    format!("{month} {day}, {year} · {hour:02}:{minute:02}")
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -61,5 +117,29 @@ mod tests {
         let app = entry("org.example.App");
 
         assert_eq!(app_card_subtitle(&app), "org.example.App");
+    }
+
+    #[test]
+    fn formats_pacman_install_dates() {
+        assert_eq!(
+            format_install_date("Sun Dec 20 19:48:09 2026"),
+            "Dec 20, 2026 · 19:48"
+        );
+    }
+
+    #[test]
+    fn formats_rpm_install_dates() {
+        assert_eq!(
+            format_install_date("Sat 20 Dec 2026 07:12:34 PM CET"),
+            "Dec 20, 2026 · 19:12"
+        );
+    }
+
+    #[test]
+    fn keeps_unknown_dates_unchanged() {
+        assert_eq!(
+            format_install_date("2026-12-20T19:48:09Z"),
+            "2026-12-20T19:48:09Z"
+        );
     }
 }

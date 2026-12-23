@@ -4,9 +4,8 @@ use std::thread::spawn;
 
 use adw::prelude::*;
 use adw::{ActionRow, ExpanderRow, NavigationPage, PreferencesGroup};
-use applist_core::desktop::{
-    AppMetadata, DesktopEntry, MenuHide, kind_description, menu_hide_reason,
-};
+use applist_core::desktop::{AppMetadata, DesktopEntry, menu_hide_reason};
+use applist_shell::details::{DetailValue, collect_detail_fields};
 use applist_shell::tasks;
 use gtk::glib::WeakRef;
 use gtk::{Box, Builder, Button, Image, Label};
@@ -222,56 +221,18 @@ fn fill_fields(
 
     let details = PreferencesGroup::builder().title("Details").build();
 
-    if let Some(comment) = app
-        .comment
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    {
-        details.add(&row("Description", comment));
+    for field in collect_detail_fields(app, desktops, metadata) {
+        let title = field.title;
+        let widget = match field.value {
+            DetailValue::Text(value) => row(title, &value),
+            DetailValue::Website(url) => website_row(title, &url),
+            DetailValue::InstallDate { raw, formatted } => {
+                install_date_row(title, &raw, &formatted)
+            }
+        };
+
+        details.add(&widget);
     }
-
-    if let Some(version) = metadata.version.as_deref() {
-        details.add(&row("Version", version));
-    }
-
-    if let Some(size) = metadata.size_label() {
-        details.add(&row("Size on disk", &size));
-    }
-
-    if let Some(license) = metadata.license.as_deref() {
-        details.add(&row("License", license));
-    }
-
-    if let Some(homepage) = metadata.homepage.as_deref() {
-        details.add(&website_row(homepage));
-    }
-
-    if !app.categories.is_empty() {
-        details.add(&row("Categories", &app.categories.join(", ")));
-    }
-
-    if let Some(installed) = metadata.install_date.as_deref() {
-        details.add(&install_date_row(installed));
-    }
-
-    details.add(&row(
-        "Installed via",
-        &app.source.install_summary(app.package_name.as_deref()),
-    ));
-    details.add(&row("App type", &kind_description(&app.kind)));
-
-    if !app.overrides.is_empty() {
-        details.add(&row(
-            "Custom changes",
-            "Local changes override the original desktop file.",
-        ));
-    }
-
-    details.add(&row(
-        "Shown in app menu",
-        &menu_visibility_text(hidden, menu_hide_reason(app, desktops)),
-    ));
 
     fields.append(&details);
 
@@ -354,9 +315,8 @@ fn row(title: &str, subtitle: &str) -> ActionRow {
         .build()
 }
 
-fn install_date_row(raw: &str) -> ActionRow {
-    let formatted = format_install_date(raw);
-    let row = row("Installed on", &formatted);
+fn install_date_row(title: &str, raw: &str, formatted: &str) -> ActionRow {
+    let row = row(title, formatted);
 
     if formatted != raw {
         row.set_tooltip_text(Some(raw));
@@ -365,64 +325,8 @@ fn install_date_row(raw: &str) -> ActionRow {
     row
 }
 
-/// Renders package-manager install timestamps as `Dec 20, 2026 · 19:48`.
-fn format_install_date(raw: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-
-    let tokens: Vec<&str> = raw.split_whitespace().collect();
-    let Some(month) = tokens.iter().find_map(|token| {
-        MONTHS
-            .iter()
-            .find(|name| name.eq_ignore_ascii_case(token))
-            .copied()
-    }) else {
-        return raw.to_string();
-    };
-
-    let Some(time_index) = tokens.iter().position(|token| token.contains(':')) else {
-        return raw.to_string();
-    };
-    let time_parts: Vec<&str> = tokens[time_index].split(':').collect();
-    let Some(hour) = time_parts.first().and_then(|v| v.parse::<u32>().ok()) else {
-        return raw.to_string();
-    };
-    let Some(minute) = time_parts.get(1).and_then(|v| v.parse::<u32>().ok()) else {
-        return raw.to_string();
-    };
-    let meridiem = tokens
-        .get(time_index + 1)
-        .filter(|token| token.eq_ignore_ascii_case("AM") || token.eq_ignore_ascii_case("PM"))
-        .copied();
-    let hour = match meridiem {
-        Some(mark) if mark.eq_ignore_ascii_case("PM") && hour < 12 => hour + 12,
-        Some(mark) if mark.eq_ignore_ascii_case("AM") && hour == 12 => 0,
-        _ => hour,
-    };
-
-    let year = tokens.iter().find_map(|token| {
-        (token.len() == 4)
-            .then(|| token.parse::<u32>().ok())
-            .flatten()
-    });
-    let day = tokens.iter().find_map(|token| {
-        if token.len() > 2 {
-            return None;
-        }
-
-        let value = token.parse::<u32>().ok()?;
-        (1..=31).contains(&value).then_some(value)
-    });
-    let (Some(year), Some(day)) = (year, day) else {
-        return raw.to_string();
-    };
-
-    format!("{month} {day}, {year} · {hour:02}:{minute:02}")
-}
-
-fn website_row(url: &str) -> ActionRow {
-    let row = row("Website", url);
+fn website_row(title: &str, url: &str) -> ActionRow {
+    let row = row(title, url);
     row.set_activatable(true);
     row.add_suffix(&gtk::Image::from_icon_name("adw-external-link-symbolic"));
     let url = url.to_string();
@@ -449,49 +353,5 @@ fn key_value_row(key: &str, value: &str) -> ActionRow {
 fn add_optional(advanced: &ExpanderRow, key: &str, value: Option<&str>) {
     if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
         advanced.add_row(&key_value_row(key, value));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_install_date;
-
-    #[test]
-    fn formats_pacman_install_dates() {
-        assert_eq!(
-            format_install_date("Sun Dec 20 19:48:09 2026"),
-            "Dec 20, 2026 · 19:48"
-        );
-    }
-
-    #[test]
-    fn formats_rpm_install_dates() {
-        assert_eq!(
-            format_install_date("Sat 20 Dec 2026 07:12:34 PM CET"),
-            "Dec 20, 2026 · 19:12"
-        );
-    }
-
-    #[test]
-    fn keeps_unknown_dates_unchanged() {
-        assert_eq!(
-            format_install_date("2026-12-20T19:48:09Z"),
-            "2026-12-20T19:48:09Z"
-        );
-    }
-}
-
-fn menu_visibility_text(hidden: bool, reason: Option<MenuHide>) -> String {
-    if !hidden {
-        return "Shown".to_string();
-    }
-
-    match reason {
-        Some(MenuHide::Hidden) => "Hidden from the app menu".to_string(),
-        Some(MenuHide::NoDisplay) => "Configured not to appear in menus".to_string(),
-        Some(MenuHide::NotShowIn) => "Excluded from this desktop environment".to_string(),
-        Some(MenuHide::OnlyShowIn) => "Only shown in another desktop environment".to_string(),
-        Some(MenuHide::MissingTryExec) => "Program not installed or not runnable".to_string(),
-        None => "Shown".to_string(),
     }
 }

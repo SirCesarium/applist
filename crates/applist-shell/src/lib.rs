@@ -2,6 +2,8 @@
 
 pub mod actions;
 pub mod commands;
+pub mod details;
+pub mod doctor;
 pub mod facets;
 pub mod filters;
 pub mod format;

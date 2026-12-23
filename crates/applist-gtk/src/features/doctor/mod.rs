@@ -5,8 +5,9 @@ use std::sync::Arc;
 use adw::ActionRow;
 use adw::ViewStackPage;
 use adw::prelude::*;
-use applist_core::desktop::{DoctorReport, IssueSeverity};
+use applist_core::desktop::DoctorReport;
 use applist_shell::actions;
+use applist_shell::doctor::{DoctorItem, collect_items};
 use gtk::gio;
 use gtk::glib::{BoxedAnyObject, WeakRef};
 use gtk::{Builder, Button, Label, ListView, NoSelection, PolicyType, ScrolledWindow};
@@ -16,21 +17,6 @@ use crate::features::actions::{ask_confirmation_with_extra, toast};
 use crate::widgets::{
     boxed_factory, clean_banner, issue_row, orphan_row, replace_items, skeleton_problem_row,
 };
-
-#[derive(Clone)]
-enum DoctorItem {
-    Issue {
-        report: Arc<DoctorReport>,
-        diagnosis: usize,
-        issue: usize,
-    },
-    Orphan {
-        report: Arc<DoctorReport>,
-        index: usize,
-    },
-    Clean,
-    Skeleton,
-}
 
 #[derive(Clone)]
 pub struct DoctorUi {
@@ -258,37 +244,6 @@ pub fn refresh_doctor(ui: &Ui) {
     if let Some(button) = doctor.fix.upgrade() {
         button.set_sensitive(orphans > 0);
     }
-}
-
-fn collect_items(report: &Arc<DoctorReport>) -> Vec<DoctorItem> {
-    let mut items = Vec::new();
-
-    for (diagnosis_index, diagnosis) in report.diagnoses.iter().enumerate() {
-        for (issue_index, issue) in diagnosis.issues.iter().enumerate() {
-            if issue.severity == IssueSeverity::Info {
-                continue;
-            }
-
-            items.push(DoctorItem::Issue {
-                report: report.clone(),
-                diagnosis: diagnosis_index,
-                issue: issue_index,
-            });
-        }
-    }
-
-    for index in 0..report.orphan_overrides.len() {
-        items.push(DoctorItem::Orphan {
-            report: report.clone(),
-            index,
-        });
-    }
-
-    if items.is_empty() {
-        items.push(DoctorItem::Clean);
-    }
-
-    items
 }
 
 fn update_tab_badge(ui: &Ui, problem_count: usize) {
