@@ -83,6 +83,69 @@ Changes made by `applist` use marked overrides. `applist overrides list` shows
 the entries it manages, and `applist overrides remove` restores the original
 state.
 
+## Package managers
+
+Package sources are inferred from the `.desktop` path for Flatpak, Snap, Nix,
+and user-local entries, and from the system package manager reported by
+`/etc/os-release` for native packages. Package names come from the owning
+manager; uninstall is only available when both the manager and package can be
+identified.
+
+| Source | Uninstall command | Root | Limits |
+| --- | --- | --- | --- |
+| `apt` | `apt-get remove -y <package>` | Yes | Package lookup uses `dpkg-query`; removal uses `apt-get` |
+| `pacman` | `pacman -R --noconfirm <package>` | Yes | Package lookup uses `pacman -Qo` |
+| `dnf` | `dnf remove -y <package>` | Yes | Package lookup and size use `rpm` |
+| `zypper` | `zypper --non-interactive remove <package>` | Yes | Package lookup and size use `rpm` |
+| `apk` | `apk del <package>` | Yes | Ownership query; strips the package revision |
+| `xbps` | `xbps-remove -y <package>` | Yes | Ownership query needs `xbps-query`; strips version and revision |
+| `portage` | `emerge --unmerge <category>/<name>` | Yes | Package lookup needs `qfile` or `equery`; strips the version |
+| `flatpak` | `flatpak uninstall -y [--delete-data] <scope> <app-id>` | No | Scope is `--user` or `--system` from the entry path; `--keep-data` omits `--delete-data`; system installs may prompt through Flatpak itself |
+| `snap` | `snap remove <name>` | Yes | Package name comes from the desktop file stem before the first `_` |
+| `nix` | `nix-env --uninstall <name>` or `nix profile remove <name>` | No | Entry must resolve to a `/nix/store` path in the current `nix-env` or `nix profile`; NixOS and home-manager profiles are rejected |
+
+Entries whose source falls back to `system` or `unknown` are not uninstalled
+automatically. For user-local `.desktop` entries, applist deletes the `.desktop`
+file and, for an AppImage launcher, the binary when it lives inside `$HOME`;
+other files are kept.
+
+### Privilege escalation
+
+Commands that need root use `pkexec`, PolicyKit's graphical elevation helper,
+when a graphical session is available.
+
+- The GUI uses `pkexec` only and never falls back to `sudo`. If `pkexec` is
+  missing or authentication is cancelled, the uninstall is not run.
+- The CLI tries `pkexec` first when `DISPLAY` or `WAYLAND_DISPLAY` is set. It
+  falls back to `sudo` only when `pkexec` is missing, cannot be started, or
+  exits with code 127. Cancelling the PolicyKit prompt (exit code 126) does not
+  fall back.
+- Without `DISPLAY` or `WAYLAND_DISPLAY`, the CLI runs `sudo` directly.
+- Flatpak, Nix, and local removals do not need either helper.
+
+## Size detection
+
+The size shown for an application is the installed size reported by its package
+manager, or the AppImage file size for local AppImages. It is package metadata,
+not a disk-usage scan. Dependencies, configuration, caches, and user data are
+not included.
+
+| Source | How size is resolved |
+| --- | --- |
+| `apt` | `dpkg-query` `Installed-Size` field |
+| `pacman` | `pacman -Qi` `Installed Size` field |
+| `dnf`, `zypper` | `rpm` `%{SIZE}` field |
+| `flatpak` | `flatpak list --app --columns=application,size` |
+| `apk` | `apk info -a` installed size |
+| `xbps` | `xbps-query -p installed_size` |
+| `portage` | `SIZE` file under `/var/db/pkg` |
+| `nix` | `du -sb` on the `/nix/store` path; details only, not used for size sorting |
+| local AppImage | AppImage file size |
+| `snap`, other local entries, `system`, `unknown` | no size |
+
+Package sizes are cached in memory for five minutes. Applications without a
+known size sort after those with a size when ordering by size.
+
 ## Development
 
 CI runs these checks on every push and pull request:
