@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::process::Command;
 use std::rc::Rc;
 use std::thread::spawn;
 
@@ -12,7 +13,7 @@ use gtk::{Box, Builder, Button, Image, Label};
 
 use crate::app::Ui;
 use crate::features::actions::{ask_confirmation, begin_uninstall, launch_app, toggle_visibility};
-use crate::widgets::{app_display_name, apply_named_icon, clear_box};
+use crate::widgets::{app_display_name, apply_named_icon, clear_box, template_object};
 
 pub(crate) struct DetailsRefs {
     pub(crate) app_id: String,
@@ -30,11 +31,11 @@ pub struct DetailsUi {
 
 pub fn open_details(ui: &Ui, app: &DesktopEntry) {
     let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/details.ui")));
-    let page: NavigationPage = builder.object("details_page").unwrap();
-    let icon: Image = builder.object("details_icon").unwrap();
-    let name: Label = builder.object("details_name").unwrap();
-    let actions: Box = builder.object("details_actions").unwrap();
-    let fields: Box = builder.object("details_content").unwrap();
+    let page: NavigationPage = template_object(&builder, "details_page");
+    let icon: Image = template_object(&builder, "details_icon");
+    let name: Label = template_object(&builder, "details_name");
+    let actions: Box = template_object(&builder, "details_actions");
+    let fields: Box = template_object(&builder, "details_content");
 
     {
         let mut details = ui.details.current.borrow_mut();
@@ -85,10 +86,10 @@ pub fn refresh_open_details(ui: &Ui) {
         };
 
         if let Some(page) = page {
-            if let Some(nav) = ui.nav.upgrade() {
-                if nav.visible_page().as_ref() == Some(&page) {
-                    nav.pop();
-                }
+            if let Some(nav) = ui.nav.upgrade()
+                && nav.visible_page().as_ref() == Some(&page)
+            {
+                nav.pop();
             }
 
             *ui.details.current.borrow_mut() = None;
@@ -99,10 +100,10 @@ pub fn refresh_open_details(ui: &Ui) {
 
     let details = ui.details.current.borrow();
 
-    if let Some(refs) = details.as_ref() {
-        if refs.app_id == app_id {
-            fill_details(ui, refs, &app);
-        }
+    if let Some(refs) = details.as_ref()
+        && refs.app_id == app_id
+    {
+        fill_details(ui, refs, &app);
     }
 }
 
@@ -138,9 +139,9 @@ fn fill_header(ui: &Ui, refs: &DetailsRefs, app: &DesktopEntry, display_name: &s
     let icon_name = app
         .icon
         .as_deref()
-        .map(|value| value.trim())
+        .map(str::trim)
         .filter(|name| !name.is_empty())
-        .map(|name| name.to_string());
+        .map(ToString::to_string);
 
     if let Some(path) = icon_path {
         icon.set_from_file(Some(path));
@@ -333,7 +334,7 @@ fn website_row(title: &str, url: &str) -> ActionRow {
     row.connect_activated(move |_| {
         let url = url.clone();
         spawn(move || {
-            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+            let _ = Command::new("xdg-open").arg(url).spawn();
         });
     });
 

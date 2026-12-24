@@ -95,6 +95,7 @@ pub struct LaunchCommand {
 
 impl LaunchCommand {
     /// Shell-quoted representation for display and dry-run output.
+    #[must_use]
     pub fn command_line(&self) -> String {
         command_line(&self.program, &self.args)
     }
@@ -102,6 +103,11 @@ impl LaunchCommand {
 
 /// Spawns a resolved command. Implementations must not block waiting for exit.
 pub trait LaunchRunner {
+    /// Starts the program and returns once the process has been spawned.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying I/O error when the process cannot be started.
     fn spawn(&self, program: &Path, args: &[String], working_dir: Option<&Path>) -> io::Result<()>;
 }
 
@@ -198,6 +204,10 @@ fn parse_desktop_content(
 }
 
 /// Lists the desktop actions declared by an entry.
+///
+/// # Errors
+///
+/// Returns [`LaunchError::Parse`] when the desktop entry cannot be parsed.
 pub fn launch_actions(entry: &DesktopEntry) -> Result<Vec<LaunchAction>, LaunchError> {
     let locales = locales();
     let desktop = parse_desktop(entry)?;
@@ -211,7 +221,7 @@ pub fn launch_actions(entry: &DesktopEntry) -> Result<Vec<LaunchAction>, LaunchE
 
         let name = desktop
             .action_name(action, locales)
-            .map(|name| name.into_owned());
+            .map(std::borrow::Cow::into_owned);
 
         result.push(LaunchAction {
             id: action.to_string(),
@@ -232,10 +242,10 @@ fn validate_program(
         .next()
         .ok_or_else(|| LaunchError::EmptyExec(id.to_string()))?;
 
-    if let Some(try_exec) = desktop.try_exec() {
-        if !executable_exists(try_exec) {
-            return Err(LaunchError::MissingTryExec(try_exec.to_string()));
-        }
+    if let Some(try_exec) = desktop.try_exec()
+        && !executable_exists(try_exec)
+    {
+        return Err(LaunchError::MissingTryExec(try_exec.to_string()));
     }
 
     if !executable_exists(&program) {
@@ -246,6 +256,11 @@ fn validate_program(
 }
 
 /// Builds a launch command with an optional desktop action and URI arguments.
+///
+/// # Errors
+///
+/// Returns an error when the desktop entry cannot be parsed or the requested
+/// exec command, action or program is missing or invalid.
 pub fn plan_launch_with(
     entry: &DesktopEntry,
     request: &LaunchRequest,
@@ -327,6 +342,11 @@ fn plan_launch_from_desktop(
 }
 
 /// Builds a launch command from a desktop entry without executing it.
+///
+/// # Errors
+///
+/// Returns an error when the desktop entry cannot be parsed or its exec command
+/// or program is missing or invalid.
 pub fn plan_launch(entry: &DesktopEntry) -> Result<LaunchPlan, LaunchError> {
     plan_launch_with(entry, &LaunchRequest::default())
 }
@@ -359,6 +379,11 @@ where
 
 /// Resolves the concrete command for a plan using a custom program lookup and
 /// terminal override (useful for tests and frontends with their own PATH).
+///
+/// # Errors
+///
+/// Returns [`LaunchError::NoTerminal`] when the plan requires a terminal and no
+/// terminal emulator can be found.
 pub fn resolve_launch_with<F>(
     plan: &LaunchPlan,
     terminal_env: Option<&str>,
@@ -388,6 +413,11 @@ where
 }
 
 /// Resolves the concrete command for a plan using the current environment.
+///
+/// # Errors
+///
+/// Returns [`LaunchError::NoTerminal`] when the plan requires a terminal and no
+/// terminal emulator can be found.
 pub fn resolve_launch(plan: &LaunchPlan) -> Result<LaunchCommand, LaunchError> {
     let terminal_env = env::var("TERMINAL").ok().filter(|value| !value.is_empty());
 
@@ -395,6 +425,10 @@ pub fn resolve_launch(plan: &LaunchPlan) -> Result<LaunchCommand, LaunchError> {
 }
 
 /// Spawns a resolved command using a custom runner.
+///
+/// # Errors
+///
+/// Returns [`LaunchError::Spawn`] when the runner cannot start the process.
 pub fn execute_launch_with<R>(command: &LaunchCommand, runner: &R) -> Result<(), LaunchError>
 where
     R: LaunchRunner + ?Sized,
@@ -412,12 +446,18 @@ where
 }
 
 /// Spawns a resolved command on the current system.
+///
+/// # Errors
+///
+/// Returns [`LaunchError::Spawn`] when the process cannot be started.
 pub fn execute_launch(command: &LaunchCommand) -> Result<(), LaunchError> {
     execute_launch_with(command, &SystemLaunchRunner)
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -444,9 +484,9 @@ mod tests {
         dir
     }
 
-    fn entry_for(path: &PathBuf) -> DesktopEntry {
+    fn entry_for(path: &Path) -> DesktopEntry {
         DesktopEntry {
-            path: path.clone(),
+            path: path.to_path_buf(),
             id: "test".to_string(),
             name: Some("Test".to_string()),
             generic_name: None,
@@ -645,8 +685,10 @@ mod tests {
         assert!(matches!(error, super::LaunchError::NoTerminal(id) if id == "demo"));
     }
 
+    type SpawnCall = (PathBuf, Vec<String>, Option<PathBuf>);
+
     struct FakeRunner {
-        calls: RefCell<Vec<(PathBuf, Vec<String>, Option<PathBuf>)>>,
+        calls: RefCell<Vec<SpawnCall>>,
         fail: bool,
     }
 

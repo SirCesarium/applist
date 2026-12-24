@@ -19,6 +19,7 @@ pub enum Visibility {
 }
 
 impl Visibility {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Visibility::Hidden => "hidden",
@@ -216,6 +217,10 @@ fn create_override(
 }
 
 /// Applies a visibility change using the given local applications directory.
+///
+/// # Errors
+///
+/// Returns an error when reading or writing a desktop entry or override fails.
 pub fn set_visibility_in(
     apps_dir: &Path,
     entry: &DesktopEntry,
@@ -279,6 +284,11 @@ pub fn set_visibility_in(
 }
 
 /// Changes an entry's visibility, creating or editing a marked override when needed.
+///
+/// # Errors
+///
+/// Returns an error when the local applications directory cannot be determined
+/// or when reading or writing a desktop entry or override fails.
 pub fn set_visibility(
     entry: &DesktopEntry,
     visibility: Visibility,
@@ -290,6 +300,8 @@ pub fn set_visibility(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -340,7 +352,9 @@ mod tests {
         let mut content = format!("[Desktop Entry]\nType=Application\nName={id}\nExec=true\n");
 
         if let Some(value) = no_display {
-            content.push_str(&format!("NoDisplay={value}\n"));
+            content.push_str("NoDisplay=");
+            content.push_str(value);
+            content.push('\n');
         }
 
         fs::write(&path, content).unwrap();

@@ -12,10 +12,11 @@ use gtk::gio;
 use gtk::glib::{BoxedAnyObject, WeakRef};
 use gtk::{Builder, Button, Label, ListView, NoSelection, PolicyType, ScrolledWindow};
 
-use crate::app::Ui;
+use crate::app::{Ui, ensure_doctor};
 use crate::features::actions::{ask_confirmation_with_extra, toast};
 use crate::widgets::{
     boxed_factory, clean_banner, issue_row, orphan_row, replace_items, skeleton_problem_row,
+    template_object,
 };
 
 #[derive(Clone)]
@@ -46,16 +47,16 @@ impl DoctorUi {
         self.content.upgrade().is_some()
     }
 
-    pub fn set_tab_page(&self, page: ViewStackPage) {
+    pub fn set_tab_page(&self, page: &ViewStackPage) {
         *self.tab_page.borrow_mut() = Some(page.downgrade());
     }
 
     pub fn from_builder(builder: &Builder) -> Self {
-        let stat_apps: Label = builder.object("doctor_stat_apps").unwrap();
-        let stat_errors: Label = builder.object("doctor_stat_errors").unwrap();
-        let stat_warnings: Label = builder.object("doctor_stat_warnings").unwrap();
-        let content: ListView = builder.object("doctor_content").unwrap();
-        let fix: Button = builder.object("doctor_fix").unwrap();
+        let stat_apps: Label = template_object(builder, "doctor_stat_apps");
+        let stat_errors: Label = template_object(builder, "doctor_stat_errors");
+        let stat_warnings: Label = template_object(builder, "doctor_stat_warnings");
+        let content: ListView = template_object(builder, "doctor_content");
+        let fix: Button = template_object(builder, "doctor_fix");
         let store = gio::ListStore::new::<BoxedAnyObject>();
         let selection = NoSelection::new(Some(store.clone()));
 
@@ -273,7 +274,7 @@ fn update_tab_badge(ui: &Ui, problem_count: usize) {
 }
 
 pub fn show_doctor(ui: &Ui) {
-    crate::app::ensure_doctor(ui);
+    ensure_doctor(ui);
     refresh_doctor(ui);
 
     if let Some(nav) = ui.nav.upgrade() {

@@ -9,6 +9,8 @@ mod search;
 mod uninstall;
 mod visibility;
 
+use std::error::Error as StdError;
+use std::fmt::{self, Formatter, Write as _};
 use std::io::{self, Write};
 use std::process::{self, ExitCode};
 
@@ -17,6 +19,7 @@ use applist_core::desktop::{
 };
 use clap::Subcommand;
 use console::style;
+use serde::Serialize;
 
 #[derive(Subcommand)]
 pub enum Commands {
@@ -103,8 +106,8 @@ impl From<LookupError> for FindError {
     }
 }
 
-impl std::fmt::Display for FindError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for FindError {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyQuery => formatter.write_str("empty query"),
             Self::NotFound {
@@ -128,15 +131,29 @@ impl std::fmt::Display for FindError {
     }
 }
 
-impl std::error::Error for FindError {}
+impl StdError for FindError {}
+
+/// Prints a pretty JSON payload, returning false after reporting a serialization failure.
+pub fn print_json<T: Serialize>(value: &T, label: &str) -> bool {
+    match serde_json::to_string_pretty(value) {
+        Ok(output) => {
+            println!("{output}");
+            true
+        }
+        Err(error) => {
+            eprintln!(
+                "{} could not serialize {label}: {error}",
+                style("error:").red().bold()
+            );
+            false
+        }
+    }
+}
 
 pub fn find_app(query: &str) -> Result<DesktopEntry, FindError> {
     let registry = AppRegistry::load();
 
-    registry
-        .find(query)
-        .map(Clone::clone)
-        .map_err(FindError::from)
+    registry.find(query).cloned().map_err(FindError::from)
 }
 
 /// Resolves an exact ID; with `ask`, offers the top fuzzy suggestion with a [Y/n] prompt.
@@ -151,42 +168,40 @@ pub fn find_app_or_confirm(
         Ok(app) => Ok(app.clone()),
         Err(LookupError::EmptyQuery) => Err(FindError::EmptyQuery),
         Err(LookupError::NotFound { query, suggestions }) => {
-            if ask {
-                if let Some(candidate) = suggestions.first() {
-                    let name = candidate.name.as_deref().unwrap_or("Unnamed");
-                    println!(
-                        "{} no exact match for {}",
-                        style("note:").yellow().bold(),
-                        style(format!("'{query}'")).yellow().bold()
-                    );
-                    print!(
-                        "{} {} {} {} ({}/{})? {} ",
-                        style("did you mean:").bold(),
-                        style(action).bold().yellow(),
-                        style(name).bold(),
-                        style(format!("[{}]", candidate.id)).cyan().bold(),
-                        style(&candidate.source).dim(),
-                        style(&candidate.kind).dim(),
-                        style("[Y/n]").bold()
-                    );
-                    let _ = io::stdout().flush();
+            if ask && let Some(candidate) = suggestions.first() {
+                let name = candidate.name.as_deref().unwrap_or("Unnamed");
+                println!(
+                    "{} no exact match for {}",
+                    style("note:").yellow().bold(),
+                    style(format!("'{query}'")).yellow().bold()
+                );
+                print!(
+                    "{} {} {} {} ({}/{})? {} ",
+                    style("did you mean:").bold(),
+                    style(action).bold().yellow(),
+                    style(name).bold(),
+                    style(format!("[{}]", candidate.id)).cyan().bold(),
+                    style(&candidate.source).dim(),
+                    style(&candidate.kind).dim(),
+                    style("[Y/n]").bold()
+                );
+                let _ = io::stdout().flush();
 
-                    let mut answer = String::new();
-                    let read = io::stdin().read_line(&mut answer).is_ok();
-                    let normalized = answer.trim().to_ascii_lowercase();
-                    let accepted =
-                        read && (normalized.is_empty() || normalized == "y" || normalized == "yes");
+                let mut answer = String::new();
+                let read = io::stdin().read_line(&mut answer).is_ok();
+                let normalized = answer.trim().to_ascii_lowercase();
+                let accepted =
+                    read && (normalized.is_empty() || normalized == "y" || normalized == "yes");
 
-                    if accepted {
-                        return Ok(candidate.clone());
-                    }
-
-                    return Err(FindError::NotFound {
-                        query,
-                        suggestions,
-                        declined: true,
-                    });
+                if accepted {
+                    return Ok(candidate.clone());
                 }
+
+                return Err(FindError::NotFound {
+                    query,
+                    suggestions,
+                    declined: true,
+                });
             }
 
             Err(FindError::NotFound {
@@ -210,19 +225,20 @@ fn not_found_message_with_note(
     );
 
     if let Some(note) = note {
-        message.push_str(&format!("{} {note}\n", style("note:").yellow().bold()));
+        let _ = writeln!(message, "{} {note}", style("note:").yellow().bold());
     }
 
     if matches.is_empty() {
-        message.push_str(&format!(
+        let _ = write!(
+            message,
             "\n{} {}",
             style("try:").bold(),
-            style(format!("applist search {needle}")).cyan().bold()
-        ));
+            style(format_args!("applist search {needle}")).cyan().bold()
+        );
         return message;
     }
 
-    message.push_str(&format!("\n{}\n", style("options:").bold()));
+    let _ = writeln!(message, "\n{}", style("options:").bold());
 
     let desktops = current_desktops();
     let rows: Vec<_> = matches
@@ -263,14 +279,15 @@ fn not_found_message_with_note(
         .unwrap_or(0)
         .max("Kind".len());
 
-    message.push_str(&format!(
-        "  {}  {}  {}  {}  {}\n",
-        style(format!("{:<id_width$}", "ID")).bold(),
-        style(format!("{:<name_width$}", "Name")).bold(),
-        style(format!("{:<source_width$}", "Source")).bold(),
-        style(format!("{:<kind_width$}", "Kind")).bold(),
+    let _ = writeln!(
+        message,
+        "  {}  {}  {}  {}  {}",
+        style(format_args!("{:<id_width$}", "ID")).bold(),
+        style(format_args!("{:<name_width$}", "Name")).bold(),
+        style(format_args!("{:<source_width$}", "Source")).bold(),
+        style(format_args!("{:<kind_width$}", "Kind")).bold(),
         style("Status").bold(),
-    ));
+    );
 
     for (id, name, source, kind, hidden) in rows {
         let status = if hidden {
@@ -279,21 +296,23 @@ fn not_found_message_with_note(
             style(format!("{:<6}", "visible")).green()
         };
 
-        message.push_str(&format!(
-            "  {}  {}  {}  {}  {}\n",
-            style(format!("{:<id_width$}", id)).cyan().bold(),
-            format!("{:<name_width$}", name),
-            format!("{:<source_width$}", source),
-            format!("{:<kind_width$}", kind),
+        let _ = writeln!(
+            message,
+            "  {}  {}  {}  {}  {}",
+            style(format_args!("{id:<id_width$}")).cyan().bold(),
+            format_args!("{name:<name_width$}"),
+            format_args!("{source:<source_width$}"),
+            format_args!("{kind:<kind_width$}"),
             status,
-        ));
+        );
     }
 
-    message.push_str(&format!(
+    let _ = write!(
+        message,
         "\n{} {}",
         style("more:").dim(),
-        style(format!("applist search {needle}")).cyan().bold()
-    ));
+        style(format_args!("applist search {needle}")).cyan().bold()
+    );
 
     message
 }

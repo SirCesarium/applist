@@ -18,6 +18,7 @@ pub enum DoctorItem {
 }
 
 /// Builds the list items shown in the Problems page.
+#[must_use]
 pub fn collect_items(report: &Arc<DoctorReport>) -> Vec<DoctorItem> {
     let mut items = Vec::new();
 
@@ -51,6 +52,8 @@ pub fn collect_items(report: &Arc<DoctorReport>) -> Vec<DoctorItem> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::path::PathBuf;
 
     use applist_core::desktop::{

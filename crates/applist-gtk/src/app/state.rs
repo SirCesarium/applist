@@ -19,6 +19,7 @@ use crate::features::preferences::PreferencesUi;
 use crate::features::search::SearchUi;
 
 #[derive(Clone)]
+#[allow(clippy::struct_field_names)]
 pub struct LazyPages {
     pub applications_host: Box,
     pub overrides_host: Box,

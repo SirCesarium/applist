@@ -15,14 +15,20 @@ fn main() {
     println!("cargo:rerun-if-changed={RESOURCE_MANIFEST}");
     println!("cargo:rerun-if-changed={RESOURCE_SOURCE_DIR}");
 
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set"));
+    let Some(out_dir) = env::var_os("OUT_DIR") else {
+        panic!("OUT_DIR is set");
+    };
+    let out_dir = PathBuf::from(out_dir);
     compile_resources(&out_dir);
 
     let compiler = env::var_os("BLUEPRINT_COMPILER").unwrap_or_else(|| "blueprint-compiler".into());
-    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set"));
     let mut inputs: Vec<PathBuf> = fs::read_dir(SOURCE_DIR)
         .unwrap_or_else(|error| panic!("could not read {SOURCE_DIR}: {error}"))
-        .map(|entry| entry.expect("could not read src/ui entry").path())
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|error| panic!("could not read src/ui entry: {error}"))
+                .path()
+        })
         .filter(|path| path.extension() == Some(OsStr::new("blp")))
         .collect();
 
@@ -61,12 +67,10 @@ fn compile_resources(out_dir: &Path) {
 }
 
 fn compile(compiler: &OsStr, input: &Path, out_dir: &Path) {
-    let output = out_dir.join(
-        input
-            .with_extension("ui")
-            .file_name()
-            .expect("blueprint file name"),
-    );
+    let Some(file_stem) = input.file_stem() else {
+        panic!("blueprint file name");
+    };
+    let output = out_dir.join(file_stem).with_extension("ui");
     let status = Command::new(compiler)
         .arg("compile")
         .arg(input)

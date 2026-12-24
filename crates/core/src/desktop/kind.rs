@@ -54,6 +54,7 @@ pub fn kind_for(path: &Path, exec: Option<&str>, source: Source) -> String {
 }
 
 /// Humanizes a free-form identifier for display.
+#[must_use]
 pub fn humanize(value: &str) -> String {
     let cleaned = value.trim().replace(['-', '_'], " ");
     let mut chars = cleaned.chars();
@@ -65,6 +66,7 @@ pub fn humanize(value: &str) -> String {
 }
 
 /// Short display label for an application kind.
+#[must_use]
 pub fn kind_label(kind: &str) -> String {
     match kind.trim().to_ascii_lowercase().as_str() {
         "native" => "Native".to_string(),
@@ -79,6 +81,7 @@ pub fn kind_label(kind: &str) -> String {
 }
 
 /// Longer description of an application kind for detail views.
+#[must_use]
 pub fn kind_description(kind: &str) -> String {
     match kind.trim().to_ascii_lowercase().as_str() {
         "native" => "System application".to_string(),

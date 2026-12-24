@@ -17,6 +17,7 @@ use crate::app::{Ui, request_search};
 use crate::features::applications::{SortControls, sync_sort_controls};
 use crate::widgets::{
     boxed_factory, empty_search_page, replace_items, search_row, skeleton_search_row,
+    template_object,
 };
 
 #[derive(Clone)]
@@ -71,16 +72,16 @@ impl SearchUi {
     }
 
     pub fn from_builder(builder: &Builder) -> Self {
-        let page: NavigationPage = builder.object("search_page").unwrap();
-        let entry: SearchEntry = builder.object("search_entry").unwrap();
-        let results: ListView = builder.object("search_results").unwrap();
-        let stack: Stack = builder.object("search_stack").unwrap();
-        let scroll: ScrolledWindow = builder.object("search_scroll").unwrap();
-        let count: Label = builder.object("search_count").unwrap();
-        let filter: ToggleButton = builder.object("search_filter").unwrap();
-        let filter_toggle: ToggleButton = builder.object("search_filter_toggle").unwrap();
+        let page: NavigationPage = template_object(builder, "search_page");
+        let entry: SearchEntry = template_object(builder, "search_entry");
+        let results: ListView = template_object(builder, "search_results");
+        let stack: Stack = template_object(builder, "search_stack");
+        let scroll: ScrolledWindow = template_object(builder, "search_scroll");
+        let count: Label = template_object(builder, "search_count");
+        let filter: ToggleButton = template_object(builder, "search_filter");
+        let filter_toggle: ToggleButton = template_object(builder, "search_filter_toggle");
         let sort = SortControls::from_builder(
-            &builder,
+            builder,
             "search_sort",
             "search_sort_label",
             "search_sort_direction",

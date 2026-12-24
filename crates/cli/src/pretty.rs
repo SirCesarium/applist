@@ -38,11 +38,22 @@ fn load_icon(cache: &IconCache, path: &Path) -> Option<DynamicImage> {
     Some(DynamicImage::ImageRgba8(rgba))
 }
 
-fn icon_canvas(image: DynamicImage, columns: usize, ratio: f64) -> DynamicImage {
-    let height = ICON_PIXELS;
-    let width = ((height as f64) * (columns as f64) / ratio)
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "terminal icon widths are positive and bounded by the window"
+)]
+fn icon_canvas_width(height: u32, columns: usize, ratio: f64) -> u32 {
+    let columns = u32::try_from(columns).unwrap_or(u32::MAX);
+
+    (f64::from(height) * f64::from(columns) / ratio)
         .round()
-        .max(1.0) as u32;
+        .max(1.0) as u32
+}
+
+fn icon_canvas(image: &DynamicImage, columns: usize, ratio: f64) -> DynamicImage {
+    let height = ICON_PIXELS;
+    let width = icon_canvas_width(height, columns, ratio);
     let fit = width.min(height);
     let thumbnail = image.thumbnail(fit, fit);
     let mut canvas = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
@@ -68,9 +79,9 @@ fn render_icon(cache: &IconCache, app: &DesktopEntry, columns: usize, ratio: f64
         return false;
     };
 
-    let icon = icon_canvas(image, columns, ratio);
+    let icon = icon_canvas(&image, columns, ratio);
     let config = Config {
-        width: Some(columns as u32),
+        width: Some(u32::try_from(columns).unwrap_or(u32::MAX)),
         height: Some(1),
         absolute_offset: false,
         restore_cursor: false,
@@ -79,6 +90,15 @@ fn render_icon(cache: &IconCache, app: &DesktopEntry, columns: usize, ratio: f64
     };
 
     print(&icon, &config).is_ok()
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "terminal cell ratio is positive and bounded by the window"
+)]
+fn icon_columns(ratio: f64) -> usize {
+    ratio.round().max(1.0) as usize
 }
 
 fn display_width(text: &str) -> usize {
@@ -116,7 +136,7 @@ pub fn print_apps(apps: &[DesktopEntry]) -> ExitCode {
     }
 
     let ratio = cell_ratio();
-    let icon_cols = ratio.round().max(1.0) as usize;
+    let icon_cols = icon_columns(ratio);
     let cache = IconCache::new();
     let text_offset = LEFT_PADDING + icon_cols + ICON_GAP;
 

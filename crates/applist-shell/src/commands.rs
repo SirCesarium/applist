@@ -41,6 +41,7 @@ pub fn set_sort_direction(state: &mut State, scope: Scope, descending: bool) -> 
 }
 
 /// Whether Overview currently mirrors Applications' sort and filters.
+#[must_use]
 pub fn overview_follows_applications(state: &State) -> bool {
     state.follows_other_sort(Scope::Overview) && state.follows_other_filter(Scope::Overview)
 }
@@ -148,6 +149,8 @@ pub fn set_show_problems(state: &mut State, show: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use super::*;
 
     #[test]
@@ -175,11 +178,12 @@ mod tests {
             "ERROR",
             false
         ));
-        assert!(
+        assert_eq!(
             state
                 .own_filter(Scope::Applications)
                 .selections(FacetKind::Health)
-                .is_empty()
+                .len(),
+            0
         );
     }
 
@@ -222,11 +226,12 @@ mod tests {
                 .selections(FacetKind::Status),
             ["visible"]
         );
-        assert!(
+        assert_eq!(
             state
                 .own_filter(Scope::Applications)
                 .selections(FacetKind::Health)
-                .is_empty()
+                .len(),
+            0
         );
         assert!(!state.follows_other_filter(Scope::Applications));
         assert!(state.own_filters_enabled(Scope::Applications));

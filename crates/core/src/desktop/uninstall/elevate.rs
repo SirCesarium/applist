@@ -21,6 +21,7 @@ pub struct ElevationPolicy {
 
 impl ElevationPolicy {
     /// CLI policy: use pkexec when graphical, falling back to sudo is allowed.
+    #[must_use]
     pub fn cli(graphical: bool) -> Self {
         Self {
             graphical,
@@ -29,6 +30,7 @@ impl ElevationPolicy {
     }
 
     /// GUI policy: pkexec only, never fall back to terminal sudo.
+    #[must_use]
     pub fn gui() -> Self {
         Self {
             graphical: true,
@@ -47,6 +49,7 @@ pub struct ElevatedCommand {
 
 impl ElevatedCommand {
     /// Shell-quoted representation for display and dry-run output.
+    #[must_use]
     pub fn command_line(&self) -> String {
         command_line(&self.program, &self.args)
     }
@@ -59,6 +62,13 @@ pub(super) fn elevated_args(program: &Path, args: &[String]) -> Vec<String> {
     elevated
 }
 
+/// Resolves a plan using a custom program lookup.
+///
+/// # Errors
+///
+/// Returns [`UninstallError::ProgramNotFound`] when the target program is
+/// missing, and [`UninstallError::ElevationUnavailable`] when elevation is
+/// required but no permitted tool is available.
 pub fn resolve_command_with<F>(
     plan: &UninstallPlan,
     policy: ElevationPolicy,
@@ -78,30 +88,36 @@ where
         });
     }
 
-    if policy.graphical {
-        if let Some(pkexec) = lookup("pkexec") {
-            return Ok(ElevatedCommand {
-                program: pkexec,
-                args: elevated_args(&target, &plan.args),
-                elevation: ElevationKind::Pkexec,
-            });
-        }
+    if policy.graphical
+        && let Some(pkexec) = lookup("pkexec")
+    {
+        return Ok(ElevatedCommand {
+            program: pkexec,
+            args: elevated_args(&target, &plan.args),
+            elevation: ElevationKind::Pkexec,
+        });
     }
 
-    if policy.allow_sudo {
-        if let Some(sudo) = lookup("sudo") {
-            return Ok(ElevatedCommand {
-                program: sudo,
-                args: elevated_args(&target, &plan.args),
-                elevation: ElevationKind::Sudo,
-            });
-        }
+    if policy.allow_sudo
+        && let Some(sudo) = lookup("sudo")
+    {
+        return Ok(ElevatedCommand {
+            program: sudo,
+            args: elevated_args(&target, &plan.args),
+            elevation: ElevationKind::Sudo,
+        });
     }
 
     Err(UninstallError::ElevationUnavailable)
 }
 
 /// Resolves the exact command that would be executed, respecting the elevation policy.
+///
+/// # Errors
+///
+/// Returns [`UninstallError::ProgramNotFound`] when the target program is
+/// missing, and [`UninstallError::ElevationUnavailable`] when elevation is
+/// required but no permitted tool is available.
 pub fn resolve_command(
     plan: &UninstallPlan,
     policy: ElevationPolicy,
@@ -111,6 +127,8 @@ pub fn resolve_command(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::path::PathBuf;
 
     use super::{ElevationKind, ElevationPolicy, resolve_command_with};

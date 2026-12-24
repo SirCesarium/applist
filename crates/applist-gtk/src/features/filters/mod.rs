@@ -14,6 +14,7 @@ use gtk::glib::{WeakRef, clone, idle_add_local_once};
 use gtk::{Align, Box, Button, Label, Orientation, Revealer, ToggleButton};
 
 use crate::app::{Scope, Ui, request_view, save_preferences};
+use crate::features::preferences::sync_if_built;
 
 struct PanelOption {
     kind: FacetKind,
@@ -190,7 +191,7 @@ fn wire_panel(
             }
 
             save_preferences(&ui_toggle);
-            crate::features::preferences::sync_if_built(&ui_toggle);
+            sync_if_built(&ui_toggle);
             request_view(&ui_toggle);
         }
     ));
@@ -202,7 +203,7 @@ fn wire_reset(ui: &Ui, scope: Scope, reset: &Button) {
         commands::reset_scope_filter(&mut ui_reset.state.borrow_mut(), scope);
 
         save_preferences(&ui_reset);
-        crate::features::preferences::sync_if_built(&ui_reset);
+        sync_if_built(&ui_reset);
         request_view(&ui_reset);
     });
 }
@@ -372,7 +373,7 @@ fn build_option_toggle(
             }
 
             save_preferences(&ui_click);
-            crate::features::preferences::sync_if_built(&ui_click);
+            sync_if_built(&ui_click);
             request_view(&ui_click);
         }
     ));

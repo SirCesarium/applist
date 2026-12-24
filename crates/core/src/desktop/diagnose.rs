@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
+use std::thread;
 
 use serde::Serialize;
 
@@ -24,6 +26,7 @@ pub enum IssueSeverity {
 }
 
 impl IssueSeverity {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             IssueSeverity::Info => "info",
@@ -41,6 +44,7 @@ pub enum FixKind {
 }
 
 impl FixKind {
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             FixKind::RemoveOrphanOverride => "remove orphan override",
@@ -89,16 +93,19 @@ pub struct DoctorReport {
 
 impl DoctorReport {
     /// Number of error-severity issues across all diagnosed applications.
+    #[must_use]
     pub fn error_count(&self) -> usize {
         self.count_severity(IssueSeverity::Error)
     }
 
     /// Number of warning-severity issues across all diagnosed applications.
+    #[must_use]
     pub fn warning_count(&self) -> usize {
         self.count_severity(IssueSeverity::Warning)
     }
 
     /// Total actionable problems: non-informational issues plus orphan overrides.
+    #[must_use]
     pub fn problem_count(&self) -> usize {
         self.diagnoses
             .iter()
@@ -126,8 +133,8 @@ fn issue(severity: IssueSeverity, code: &'static str, message: impl Into<String>
     }
 }
 
-fn launch_issue(error: LaunchError) -> Issue {
-    let code = match &error {
+fn launch_issue(error: &LaunchError) -> Issue {
+    let code = match error {
         LaunchError::Parse { .. } => "parse-error",
         LaunchError::MissingExec(_) => "missing-exec",
         LaunchError::InvalidExec { .. } => "invalid-exec",
@@ -152,6 +159,7 @@ pub enum Health {
 }
 
 impl Health {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ok => "ok",
@@ -176,6 +184,7 @@ pub(crate) fn health_from_issues(issues: &[Issue]) -> Health {
 }
 
 /// Inspects a single entry against the current desktop rules and launch/icon checks.
+#[must_use]
 pub fn diagnose_app(entry: &DesktopEntry, desktops: &[String]) -> AppDiagnosis {
     AppDiagnosis {
         app: entry.clone(),
@@ -226,7 +235,7 @@ pub(crate) fn diagnose_issues(entry: &DesktopEntry, desktops: &[String]) -> Vec<
     };
 
     if let Err(error) = launch_result {
-        issues.push(launch_issue(error));
+        issues.push(launch_issue(&error));
     }
 
     if menu_hide.is_none() {
@@ -273,6 +282,7 @@ pub(crate) fn diagnose_issues(entry: &DesktopEntry, desktops: &[String]) -> Vec<
 }
 
 /// Builds the full doctor report for the given applications and desktops.
+#[must_use]
 pub fn doctor_report(apps: &[DesktopEntry], desktops: &[String]) -> DoctorReport {
     let overrides = list_overrides();
 
@@ -280,20 +290,21 @@ pub fn doctor_report(apps: &[DesktopEntry], desktops: &[String]) -> DoctorReport
 }
 
 /// Builds the full doctor report and per-application health in one pass.
+#[must_use]
 pub fn doctor_report_with_health(
     apps: &[DesktopEntry],
     desktops: &[String],
     overrides: &[AppOverride],
 ) -> (DoctorReport, Vec<Health>) {
     let diagnosed = diagnose_all(apps, desktops);
-    let mut diagnoses = Vec::new();
+    let mut app_diagnoses = Vec::new();
     let mut health = Vec::with_capacity(apps.len());
 
     for (entry, (issues, entry_health)) in apps.iter().zip(diagnosed) {
         health.push(entry_health);
 
         if !issues.is_empty() {
-            diagnoses.push(AppDiagnosis {
+            app_diagnoses.push(AppDiagnosis {
                 app: entry.clone(),
                 issues,
             });
@@ -302,7 +313,7 @@ pub fn doctor_report_with_health(
 
     let report = DoctorReport {
         desktops: desktops.to_vec(),
-        diagnoses,
+        diagnoses: app_diagnoses,
         orphan_overrides: orphan_overrides_from(overrides),
     };
 
@@ -310,9 +321,8 @@ pub fn doctor_report_with_health(
 }
 
 fn diagnose_all(apps: &[DesktopEntry], desktops: &[String]) -> Vec<(Vec<Issue>, Health)> {
-    let workers = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(1)
+    let workers = thread::available_parallelism()
+        .map_or(1, NonZero::get)
         .clamp(1, 8)
         .min(apps.len());
 
@@ -329,7 +339,7 @@ fn diagnose_all(apps: &[DesktopEntry], desktops: &[String]) -> Vec<(Vec<Issue>, 
     }
 
     let chunk_size = apps.len().div_ceil(workers);
-    let results: Vec<(Vec<Issue>, Health)> = std::thread::scope(|scope| {
+    let results: Vec<(Vec<Issue>, Health)> = thread::scope(|scope| {
         let handles: Vec<_> = apps
             .chunks(chunk_size)
             .map(|chunk| {
@@ -410,6 +420,7 @@ fn apply_fixes_in(report: &DoctorReport, apps_dir: &Path, dirs: &[PathBuf]) -> V
 }
 
 /// Applies every safe automatic fix listed in a report.
+#[must_use]
 pub fn apply_fixes(report: &DoctorReport) -> Vec<FixOutcome> {
     let Ok(apps_dir) = local_apps_dir() else {
         return Vec::new();
@@ -420,6 +431,8 @@ pub fn apply_fixes(report: &DoctorReport) -> Vec<FixOutcome> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -441,9 +454,7 @@ mod tests {
 
     fn entry(dir: &Path, name: &str, extra: &str, icon: Option<&Path>) -> DesktopEntry {
         let path = dir.join(format!("{name}.desktop"));
-        let icon_line = icon
-            .map(|path| format!("Icon={}\n", path.display()))
-            .unwrap_or_default();
+        let icon_line = icon.map_or_default(|path| format!("Icon={}\n", path.display()));
 
         fs::write(
             &path,

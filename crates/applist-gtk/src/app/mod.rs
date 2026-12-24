@@ -5,13 +5,16 @@ mod view;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::thread;
 use std::time::Duration;
 
 use adw::prelude::*;
 use adw::{
     Application, ApplicationWindow, NavigationPage, NavigationView, ToastOverlay, ViewStack,
 };
-use applist_core::desktop::AppWatcher;
+use applist_core::desktop::{
+    AppWatcher, clear_icon_caches as clear_core_icon_caches, set_icon_theme,
+};
 use applist_shell::tasks;
 use async_channel::unbounded;
 use gtk::glib::{MainContext, timeout_add_local_once};
@@ -39,6 +42,9 @@ use crate::features::search::{
     SearchUi, connect_search, refresh_search, show_loading as show_search_loading,
 };
 use crate::trace;
+use crate::widgets::{
+    clear_icon_caches as clear_widget_icon_caches, empty_applications_card, template_object,
+};
 
 pub(crate) use loading::{
     apply_details, apply_loaded, apply_sizes, request_sizes, show_loading_skeleton, spawn_load,
@@ -55,22 +61,22 @@ pub fn activate(app: &Application) {
     let (tx, rx) = unbounded::<Msg>();
 
     let window_builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/window.ui")));
-    let window: ApplicationWindow = window_builder.object("window").unwrap();
-    let toast: ToastOverlay = window_builder.object("toast_overlay").unwrap();
-    let nav: NavigationView = window_builder.object("nav_view").unwrap();
+    let window: ApplicationWindow = template_object(&window_builder, "window");
+    let toast: ToastOverlay = template_object(&window_builder, "toast_overlay");
+    let nav: NavigationView = template_object(&window_builder, "nav_view");
 
     let main_builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/main.ui")));
-    let main_page: NavigationPage = main_builder.object("main_page").unwrap();
-    let tabs: ViewStack = main_builder.object("tabs").unwrap();
+    let main_page: NavigationPage = template_object(&main_builder, "main_page");
+    let tabs: ViewStack = template_object(&main_builder, "tabs");
     tabs.set_property("enable-transitions", true);
     tabs.set_property("transition-duration", 220u32);
-    let search_button: Button = main_builder.object("search_button").unwrap();
+    let search_button: Button = template_object(&main_builder, "search_button");
 
     let overview_builder =
         Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/overview.ui")));
-    let overview_root: ScrolledWindow = overview_builder.object("overview_root").unwrap();
-    let overview_view_all: Button = overview_builder.object("overview_view_all").unwrap();
-    let overview_doctor: Button = overview_builder.object("overview_doctor").unwrap();
+    let overview_root: ScrolledWindow = template_object(&overview_builder, "overview_root");
+    let overview_view_all: Button = template_object(&overview_builder, "overview_view_all");
+    let overview_doctor: Button = template_object(&overview_builder, "overview_doctor");
     let overview_ui = OverviewUi::from_builder(&overview_builder);
 
     let applications_host = Box::new(gtk::Orientation::Vertical, 0);
@@ -106,14 +112,14 @@ pub fn activate(app: &Application) {
     );
 
     let doctor_placeholder = DoctorUi::placeholder();
-    doctor_placeholder.set_tab_page(tabs.page(&doctor_host));
+    doctor_placeholder.set_tab_page(&tabs.page(&doctor_host));
 
     nav.push(&main_page);
 
     let watcher = AppWatcher::watch().ok().map(|(watcher, changes)| {
         let tx = tx.clone();
 
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             while changes.recv().is_ok() {
                 if tx.send_blocking(Msg::ExternalChange).is_err() {
                     break;
@@ -148,14 +154,14 @@ pub fn activate(app: &Application) {
     };
 
     if let Some(settings) = gtk::Settings::default() {
-        applist_core::desktop::set_icon_theme(settings.gtk_icon_theme_name().as_deref());
+        set_icon_theme(settings.gtk_icon_theme_name().as_deref());
 
         let ui_theme = ui.clone();
 
         settings.connect_notify_local(Some("gtk-icon-theme-name"), move |settings, _| {
-            applist_core::desktop::set_icon_theme(settings.gtk_icon_theme_name().as_deref());
-            crate::widgets::clear_icon_caches();
-            applist_core::desktop::clear_icon_caches();
+            set_icon_theme(settings.gtk_icon_theme_name().as_deref());
+            clear_widget_icon_caches();
+            clear_core_icon_caches();
             spawn_load(&ui_theme);
         });
     }
@@ -197,13 +203,13 @@ pub(crate) fn ensure_applications(ui: &Ui) {
     trace::mark("lazy: build applications");
 
     let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/applications.ui")));
-    let root: Box = builder.object("applications_root").unwrap();
-    let filter: ToggleButton = builder.object("applications_filter").unwrap();
-    let filter_toggle: ToggleButton = builder.object("applications_filter_toggle").unwrap();
-    let filter_revealer: Revealer = builder.object("applications_filter_revealer").unwrap();
-    let empty = crate::widgets::empty_applications_card(ui);
+    let root: Box = template_object(&builder, "applications_root");
+    let filter: ToggleButton = template_object(&builder, "applications_filter");
+    let filter_toggle: ToggleButton = template_object(&builder, "applications_filter_toggle");
+    let filter_revealer: Revealer = template_object(&builder, "applications_filter_revealer");
+    let empty = empty_applications_card(ui);
 
-    ui.set_applications(ApplicationsUi::from_builder(&builder, empty));
+    ui.set_applications(ApplicationsUi::from_builder(&builder, &empty));
     ui.pages.applications_host.append(&root);
     connect_applications(ui);
     attach(
@@ -234,9 +240,9 @@ pub(crate) fn ensure_search(ui: &Ui) {
     trace::mark("lazy: build search");
 
     let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/search.ui")));
-    let filter: ToggleButton = builder.object("search_filter").unwrap();
-    let filter_toggle: ToggleButton = builder.object("search_filter_toggle").unwrap();
-    let filter_revealer: Revealer = builder.object("search_filter_revealer").unwrap();
+    let filter: ToggleButton = template_object(&builder, "search_filter");
+    let filter_toggle: ToggleButton = template_object(&builder, "search_filter_toggle");
+    let filter_revealer: Revealer = template_object(&builder, "search_filter_revealer");
 
     ui.set_search(SearchUi::from_builder(&builder));
     connect_search(ui);
@@ -264,7 +270,7 @@ pub(crate) fn ensure_overrides(ui: &Ui) {
     trace::mark("lazy: build overrides");
 
     let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/overrides.ui")));
-    let root: Box = builder.object("overrides_root").unwrap();
+    let root: Box = template_object(&builder, "overrides_root");
 
     ui.set_overrides(OverridesUi::from_builder(&builder));
     ui.pages.overrides_host.append(&root);
@@ -286,11 +292,11 @@ pub(crate) fn ensure_doctor(ui: &Ui) {
     trace::mark("lazy: build doctor");
 
     let builder = Builder::from_string(include_str!(concat!(env!("OUT_DIR"), "/doctor.ui")));
-    let root: Box = builder.object("doctor_root").unwrap();
+    let root: Box = template_object(&builder, "doctor_root");
     let doctor = DoctorUi::from_builder(&builder);
 
     if let Some(tabs) = ui.tabs.upgrade() {
-        doctor.set_tab_page(tabs.page(&ui.pages.doctor_host));
+        doctor.set_tab_page(&tabs.page(&ui.pages.doctor_host));
     }
 
     ui.set_doctor(doctor);
@@ -360,7 +366,9 @@ fn handle_message(ui: &Ui, message: Msg) {
             }
         }
         Msg::ExternalChange => spawn_load(ui),
-        Msg::UninstallReady { app, plan, command } => show_uninstall_dialog(ui, app, plan, command),
+        Msg::UninstallReady { app, plan, command } => {
+            show_uninstall_dialog(ui, app.as_ref(), &plan, &command);
+        }
         Msg::DoctorFixed { message } => {
             toast(ui, &message);
             spawn_load(ui);

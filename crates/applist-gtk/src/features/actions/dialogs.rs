@@ -8,11 +8,11 @@ use applist_shell::actions;
 use crate::app::Ui;
 use crate::widgets::app_display_name;
 
-pub fn show_uninstall_dialog(ui: &Ui, app: DesktopEntry, plan: UninstallPlan, command: String) {
-    let name = app_display_name(&app);
+pub fn show_uninstall_dialog(ui: &Ui, app: &DesktopEntry, plan: &UninstallPlan, command: &str) {
+    let name = app_display_name(app);
     let dialog = AlertDialog::builder()
         .heading(format!("Uninstall {name}?"))
-        .body(format!("This removes {} from your system.", name))
+        .body(format!("This removes {name} from your system."))
         .build();
 
     let list = gtk::ListBox::builder()
@@ -47,7 +47,7 @@ pub fn show_uninstall_dialog(ui: &Ui, app: DesktopEntry, plan: UninstallPlan, co
     let command_row = ActionRow::builder()
         .use_markup(false)
         .title("Command")
-        .subtitle(&command)
+        .subtitle(command)
         .subtitle_selectable(true)
         .build();
     let command_expander = ExpanderRow::builder()
@@ -65,7 +65,7 @@ pub fn show_uninstall_dialog(ui: &Ui, app: DesktopEntry, plan: UninstallPlan, co
     dialog.set_close_response("cancel");
 
     let ui_response = ui.clone();
-    let plan_for_run = plan.clone();
+    let plan_for_run = UninstallPlan::clone(plan);
 
     dialog.connect_response(None, move |_, response| {
         if response != "uninstall" {
@@ -130,10 +130,10 @@ pub fn ask_confirmation_with_extra(
     dialog.set_close_response("cancel");
     let on_accept = RefCell::new(Some(on_accept));
     dialog.connect_response(None, move |_, response| {
-        if response == "accept" {
-            if let Some(on_accept) = on_accept.borrow_mut().take() {
-                on_accept();
-            }
+        if response == "accept"
+            && let Some(on_accept) = on_accept.borrow_mut().take()
+        {
+            on_accept();
         }
     });
 

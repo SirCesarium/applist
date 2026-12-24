@@ -3,23 +3,23 @@ use std::sync::Arc;
 use adw::prelude::*;
 use applist_shell::tasks;
 
-use crate::app::{Ui, ViewCache, ViewData};
+use crate::app::{Ui, ViewCache, ViewData, request_sizes};
 use crate::features::applications::refresh_applications;
 use crate::features::filters::refresh_panels;
 use crate::features::overview::refresh_overview;
+use crate::features::preferences::sync_if_built;
 use crate::features::search::refresh_search_if_visible;
 
 pub(crate) fn current_query(ui: &Ui) -> String {
     ui.search()
         .entry
         .upgrade()
-        .map(|entry| entry.text().to_string())
-        .unwrap_or_default()
+        .map_or_default(|entry| entry.text().to_string())
 }
 
 /// Recompute the views after an application or filter mutation.
 pub fn request_view(ui: &Ui) {
-    crate::app::request_sizes(ui);
+    request_sizes(ui);
 
     let query = current_query(ui);
     tasks::request_view(ui.tx.clone(), &mut ui.state.borrow_mut(), query);
@@ -62,5 +62,5 @@ pub fn apply_view(
         refresh_overview(ui);
     }
 
-    crate::features::preferences::sync_if_built(ui);
+    sync_if_built(ui);
 }

@@ -1,15 +1,28 @@
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::hash::Hash;
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::thread;
 use std::time::SystemTime;
 
 use crate::app::Ui;
 use adw::prelude::*;
 use applist_core::desktop::{DesktopEntry, IconImage, load_icon_file};
 use gtk::gdk::{self, Display, MemoryFormat, MemoryTexture, Monitor};
-use gtk::glib::Bytes;
+use gtk::glib::{Bytes, Object};
 use gtk::pango::EllipsizeMode;
-use gtk::{Box, Grid, IconLookupFlags, IconTheme, Image, Label, TextDirection};
+use gtk::{Box, Builder, Grid, IconLookupFlags, IconTheme, Image, Label, TextDirection};
+
+/// Looks up a named widget in a builder template, panicking when the template is malformed.
+pub(crate) fn template_object<T: IsA<Object>>(builder: &Builder, name: &str) -> T {
+    let Some(object) = builder.object::<T>(name) else {
+        panic!("missing template object '{name}'");
+    };
+
+    object
+}
 
 pub(crate) fn label(text: &str, css: &[&str]) -> Label {
     let label = Label::new(Some(text));
@@ -45,8 +58,7 @@ pub fn apply_named_icon(image: &Image, icon_name: &str, size: i32) {
         .monitors()
         .item(0)
         .and_then(|monitor| monitor.downcast::<Monitor>().ok())
-        .map(|monitor| monitor.scale_factor())
-        .unwrap_or(1);
+        .map_or(1, |monitor| monitor.scale_factor());
     let theme = IconTheme::for_display(&display);
     let paintable = theme.lookup_icon(
         icon_name,
@@ -65,7 +77,7 @@ const MAX_ICON_CACHE_ENTRIES: usize = 1024;
 type FileStamp = (Option<SystemTime>, u64);
 
 fn file_stamp(path: &Path) -> Option<FileStamp> {
-    let metadata = std::fs::metadata(path).ok()?;
+    let metadata = fs::metadata(path).ok()?;
 
     Some((metadata.modified().ok(), metadata.len()))
 }
@@ -101,16 +113,16 @@ fn raw_icon_cache() -> &'static Mutex<RawIconCache> {
 pub fn clear_icon_caches() {
     raw_icon_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(PoisonError::into_inner)
         .clear();
 
     texture_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(PoisonError::into_inner)
         .clear();
 }
 
-fn insert_cached<K: Eq + std::hash::Hash, V>(cache: &mut HashMap<K, V>, key: K, value: V) {
+fn insert_cached<K: Eq + Hash, V>(cache: &mut HashMap<K, V>, key: K, value: V) {
     if cache.len() >= MAX_ICON_CACHE_ENTRIES {
         cache.clear();
     }
@@ -124,12 +136,12 @@ fn normalized_icon_size(size: u32) -> u32 {
 
 /// Decodes icon files in parallel off the GTK thread so cards can bind instantly.
 pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
-    let size = normalized_icon_size(size.max(1) as u32);
+    let size = normalized_icon_size(size.max(1).cast_unsigned());
     let mut seen = HashSet::new();
     let missing: Vec<PathBuf> = {
         let cache = raw_icon_cache()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
 
         paths
             .into_iter()
@@ -139,9 +151,9 @@ pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
                     return false;
                 };
 
-                !cache
+                cache
                     .get(&(path.clone(), size))
-                    .is_some_and(|cached| cached.stamp == stamp)
+                    .is_none_or(|cached| cached.stamp != stamp)
             })
             .collect()
     };
@@ -150,9 +162,8 @@ pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
         return;
     }
 
-    let workers = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(1)
+    let workers = thread::available_parallelism()
+        .map_or(1, NonZero::get)
         .clamp(1, 4)
         .min(missing.len());
     let decode_chunk = |chunk: &[PathBuf]| {
@@ -163,7 +174,7 @@ pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
             let icon = load_icon_file(path, size);
             let mut cache = raw_icon_cache()
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .unwrap_or_else(PoisonError::into_inner);
 
             insert_cached(
                 &mut cache,
@@ -180,7 +191,7 @@ pub(crate) fn predecode_icons(paths: Vec<PathBuf>, size: i32) {
 
     let chunk_size = missing.len().div_ceil(workers);
 
-    std::thread::scope(|scope| {
+    thread::scope(|scope| {
         for chunk in missing.chunks(chunk_size) {
             scope.spawn(move || decode_chunk(chunk));
         }
@@ -229,8 +240,8 @@ fn scaled_texture(path: &Path, size: u32) -> Option<gdk::Texture> {
     let texture = raw_icon(path, size).map(|icon| {
         let bytes = Bytes::from_owned(icon.rgba);
         let texture = MemoryTexture::new(
-            icon.width as i32,
-            icon.height as i32,
+            icon.width.cast_signed(),
+            icon.height.cast_signed(),
             MemoryFormat::R8g8b8a8,
             &bytes,
             icon.width as usize * 4,
@@ -259,7 +270,7 @@ pub fn app_image(ui: &Ui, app: &DesktopEntry, size: i32) -> Image {
     if let Some(path) = path {
         let image = Image::new();
 
-        if let Some(texture) = scaled_texture(&path, size.max(1) as u32) {
+        if let Some(texture) = scaled_texture(&path, size.max(1).cast_unsigned()) {
             image.set_paintable(Some(&texture));
         } else {
             image.set_from_file(Some(&path));
@@ -272,7 +283,7 @@ pub fn app_image(ui: &Ui, app: &DesktopEntry, size: i32) -> Image {
     let icon_name = app
         .icon
         .as_deref()
-        .map(|value| value.trim())
+        .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or("application-x-executable-symbolic");
     let image = Image::new();

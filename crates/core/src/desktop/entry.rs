@@ -31,6 +31,7 @@ pub struct DesktopEntry {
 
 impl DesktopEntry {
     /// Returns whether this entry belongs to Application Manager itself.
+    #[must_use]
     pub fn is_self(&self) -> bool {
         self.id == APP_ID
     }

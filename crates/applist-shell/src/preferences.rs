@@ -33,6 +33,8 @@ struct SavedScope {
     filter_same_as_other: bool,
 }
 
+// Persisted options are independent user settings from older config versions.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Preferences {
     #[serde(default)]
@@ -64,6 +66,8 @@ pub struct Preferences {
     filters_enabled: bool,
 }
 
+// Loaded flags mirror independent persisted UI toggles.
+#[allow(clippy::struct_excessive_bools)]
 pub struct LoadedPreferences {
     pub show_overrides: bool,
     pub show_problems: bool,
@@ -242,6 +246,7 @@ pub(crate) fn defaults() -> LoadedPreferences {
     preferences_to_loaded(&empty_preferences())
 }
 
+#[must_use]
 pub fn load() -> LoadedPreferences {
     let Some(path) = config_path() else {
         return preferences_to_loaded(&empty_preferences());
@@ -284,6 +289,7 @@ fn scope_from_state(state: &State, scope: Scope) -> SavedScope {
     }
 }
 
+#[must_use]
 pub fn preferences_from_state(state: &State) -> Preferences {
     let mut applications = scope_from_state(state, Scope::Applications);
     applications.sort_same_as_other = false;
@@ -339,6 +345,8 @@ pub fn write_preferences(preferences: &Preferences) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use applist_core::desktop::{FacetKind, SortKey};
 
     use super::{Preferences, empty_preferences, preferences_to_loaded};
@@ -427,7 +435,7 @@ mod tests {
         let preferences: Preferences = serde_json::from_str(json).unwrap();
         let loaded = preferences_to_loaded(&preferences);
 
-        assert!(loaded.applications.selections(FacetKind::Status).is_empty());
+        assert_eq!(loaded.applications.selections(FacetKind::Status).len(), 0);
     }
 
     #[test]

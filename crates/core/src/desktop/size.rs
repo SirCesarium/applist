@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use super::entry::DesktopEntry;
@@ -30,7 +30,8 @@ fn size_cache() -> &'static Mutex<HashMap<(PackageManager, String), CachedPackag
 /// Resolves installed sizes for the given applications.
 ///
 /// Managers without a bulk or local size source (snap, nix, local entries
-/// that are not AppImages) are omitted and keep their missing-size ordering.
+/// that are not `AppImages`) are omitted and keep their missing-size ordering.
+#[must_use]
 pub fn app_sizes(apps: &[DesktopEntry]) -> AppSizes {
     app_sizes_at(apps, SystemTime::now())
 }
@@ -119,9 +120,7 @@ where
     let mut missing: Vec<&str> = Vec::new();
 
     {
-        let mut cache = size_cache()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cache = size_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
         cache.retain(|_, cached| {
             now.duration_since(cached.checked)
@@ -149,9 +148,7 @@ where
         .filter(|app| package_name(app).is_some_and(|name| missing_names.contains(name)))
         .collect();
     let queried = query(manager, &missing_apps);
-    let mut cache = size_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = size_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
     for (name, size) in queried {
         cache.insert(
@@ -176,8 +173,7 @@ fn package_sizes(manager: PackageManager, apps: &[&DesktopEntry]) -> HashMap<Str
         }
         PackageManager::Flatpak => {
             command_stdout_any("flatpak", &["list", "--app", "--columns=application,size"])
-                .map(|output| parse_flatpak_sizes(&output))
-                .unwrap_or_default()
+                .map_or_default(|output| parse_flatpak_sizes(&output))
         }
         PackageManager::Portage => packages
             .iter()
@@ -305,6 +301,8 @@ fn parse_flatpak_sizes(output: &str) -> HashMap<String, u64> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};

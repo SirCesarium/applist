@@ -91,6 +91,7 @@ pub fn collect_detail_fields(
 }
 
 /// Describes whether and why an entry is excluded from the app menu.
+#[must_use]
 pub fn menu_visibility_text(hidden: bool, reason: Option<MenuHide>) -> String {
     if !hidden {
         return "Shown".to_string();
@@ -115,6 +116,8 @@ fn text_field(title: &'static str, value: impl Into<String>) -> DetailField {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::path::PathBuf;
 
     use applist_core::desktop::Source;

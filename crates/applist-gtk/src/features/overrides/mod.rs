@@ -7,7 +7,9 @@ use gtk::glib::{BoxedAnyObject, WeakRef};
 use gtk::{Builder, ListView, NoSelection};
 
 use crate::app::Ui;
-use crate::widgets::{boxed_factory, message_row, override_row, replace_items, skeleton_list_row};
+use crate::widgets::{
+    boxed_factory, message_row, override_row, replace_items, skeleton_list_row, template_object,
+};
 
 #[derive(Clone)]
 enum OverrideItem {
@@ -38,7 +40,7 @@ impl OverridesUi {
     }
 
     pub fn from_builder(builder: &Builder) -> Self {
-        let list: ListView = builder.object("overrides_list").unwrap();
+        let list: ListView = template_object(builder, "overrides_list");
         let store = gio::ListStore::new::<BoxedAnyObject>();
         let selection = NoSelection::new(Some(store.clone()));
 

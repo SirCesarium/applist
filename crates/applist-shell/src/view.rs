@@ -8,6 +8,7 @@ use crate::facets::active_facet_kinds;
 use crate::state::{ComputedView, ViewCache};
 
 /// Builds the reusable index and the filter-independent overview data.
+#[must_use]
 pub fn build_view_cache(
     generation: u64,
     apps: Arc<Vec<DesktopEntry>>,
@@ -35,6 +36,7 @@ pub fn build_view_cache(
 }
 
 /// Computes filtered lists, search matches and facet counts from a cached index.
+#[must_use]
 pub fn compute_view(
     cache: &ViewCache,
     filter: &AppFilter,

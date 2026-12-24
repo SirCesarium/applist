@@ -4,10 +4,10 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::process::{Command, Output};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
-pub(crate) fn command_output(program: &str, args: &[&str]) -> io::Result<std::process::Output> {
+pub(crate) fn command_output(program: &str, args: &[&str]) -> io::Result<Output> {
     Command::new(program).args(args).env("LC_ALL", "C").output()
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
     let path_env = env::var_os("PATH");
     let mut cache = program_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(PoisonError::into_inner);
 
     if cache.path_env != path_env {
         cache.entries.clear();

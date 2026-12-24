@@ -1,13 +1,12 @@
 use std::process::ExitCode;
 
 use applist_core::desktop::{
-    AppMetadata, current_desktops, describe_app, menu_hide_reason, resolve_icon,
+    AppMetadata, DesktopEntry, current_desktops, describe_app, menu_hide_reason, resolve_icon,
 };
 use clap::Args;
 use serde::Serialize;
-use serde_json::to_string_pretty;
 
-use crate::cmd::find_app;
+use crate::cmd::{find_app, print_json};
 
 #[derive(Args)]
 pub struct Info {
@@ -35,7 +34,7 @@ impl Info {
             #[derive(Serialize)]
             struct InfoJson<'a> {
                 #[serde(flatten)]
-                entry: &'a applist_core::desktop::DesktopEntry,
+                entry: &'a DesktopEntry,
                 metadata: AppMetadata,
             }
 
@@ -43,8 +42,9 @@ impl Info {
                 entry: &app,
                 metadata,
             };
-            let output = to_string_pretty(&payload).expect("serialize application");
-            println!("{output}");
+            if !print_json(&payload, "application") {
+                return ExitCode::FAILURE;
+            }
             return ExitCode::SUCCESS;
         }
 
@@ -95,8 +95,7 @@ impl Info {
             "Icon path:  {}",
             icon_path
                 .as_deref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "-".to_string())
+                .map_or_else(|| "-".to_string(), |path| path.display().to_string())
         );
         println!("Hidden:     {}", if app.is_hidden { "yes" } else { "no" });
         println!("NoDisplay:  {}", if app.no_display { "yes" } else { "no" });

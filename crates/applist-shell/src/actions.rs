@@ -25,7 +25,7 @@ pub fn spawn_uninstall(tx: Sender<Msg>, app: DesktopEntry, apps: Arc<Vec<Desktop
 
         let message = match result {
             Ok((plan, command)) => Msg::UninstallReady {
-                app: app.clone(),
+                app: Box::new(app),
                 plan,
                 command,
             },

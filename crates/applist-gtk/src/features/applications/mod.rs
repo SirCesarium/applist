@@ -17,7 +17,8 @@ use gtk::{
 
 use crate::app::{Scope, Ui, request_view, save_preferences};
 use crate::features::filters::refresh_filter_buttons;
-use crate::widgets::{app_card, boxed_factory, replace_items, skeleton_app_card};
+use crate::features::preferences::sync_if_built;
+use crate::widgets::{app_card, boxed_factory, replace_items, skeleton_app_card, template_object};
 
 /// Returns the themed sort icon for the requested direction.
 pub(crate) fn sort_icon_name(descending: bool) -> &'static str {
@@ -94,7 +95,10 @@ impl SortMenu {
 
         let menu_weak = menu.downgrade();
         list.connect_row_activated(move |_, row| {
-            let Some(key) = SORT_KEYS.get(row.index() as usize).copied() else {
+            let Some(key) = usize::try_from(row.index())
+                .ok()
+                .and_then(|index| SORT_KEYS.get(index).copied())
+            else {
                 return;
             };
 
@@ -140,12 +144,9 @@ impl SortControls {
         direction: &str,
     ) -> Self {
         Self {
-            sort: builder.object::<MenuButton>(sort).unwrap().downgrade(),
-            label: builder.object::<Label>(label).unwrap().downgrade(),
-            direction: builder
-                .object::<ToggleButton>(direction)
-                .unwrap()
-                .downgrade(),
+            sort: template_object::<MenuButton>(builder, sort).downgrade(),
+            label: template_object::<Label>(builder, label).downgrade(),
+            direction: template_object::<ToggleButton>(builder, direction).downgrade(),
             menu: SortMenu::new(),
         }
     }
@@ -159,7 +160,7 @@ impl SortControls {
                 if apply_sort_key(&ui_activated, key) {
                     save_preferences(&ui_activated);
                     sync_sort_controls(&ui_activated);
-                    crate::features::preferences::sync_if_built(&ui_activated);
+                    sync_if_built(&ui_activated);
                     request_view(&ui_activated);
                 }
             });
@@ -175,7 +176,7 @@ impl SortControls {
 
                     if apply_sort_direction(&ui_changed, descending) {
                         save_preferences(&ui_changed);
-                        crate::features::preferences::sync_if_built(&ui_changed);
+                        sync_if_built(&ui_changed);
                         request_view(&ui_changed);
                     }
 
@@ -264,15 +265,15 @@ impl ApplicationsUi {
         self.grid.upgrade().is_some()
     }
 
-    pub fn from_builder(builder: &Builder, empty: StatusPage) -> Self {
-        let grid: GridView = builder.object("applications_grid").unwrap();
-        let stack: Stack = builder.object("applications_stack").unwrap();
-        let scroll: ScrolledWindow = builder.object("applications_scroll").unwrap();
-        let subtitle: Label = builder.object("applications_subtitle").unwrap();
-        let filter: ToggleButton = builder.object("applications_filter").unwrap();
-        let filter_toggle: ToggleButton = builder.object("applications_filter_toggle").unwrap();
+    pub fn from_builder(builder: &Builder, empty: &StatusPage) -> Self {
+        let grid: GridView = template_object(builder, "applications_grid");
+        let stack: Stack = template_object(builder, "applications_stack");
+        let scroll: ScrolledWindow = template_object(builder, "applications_scroll");
+        let subtitle: Label = template_object(builder, "applications_subtitle");
+        let filter: ToggleButton = template_object(builder, "applications_filter");
+        let filter_toggle: ToggleButton = template_object(builder, "applications_filter_toggle");
         let sort = SortControls::from_builder(
-            &builder,
+            builder,
             "applications_sort",
             "applications_sort_label",
             "applications_sort_direction",
@@ -281,7 +282,7 @@ impl ApplicationsUi {
         let selection = NoSelection::new(Some(store.clone()));
 
         grid.set_model(Some(&selection));
-        stack.add_named(&empty, Some("empty"));
+        stack.add_named(empty, Some("empty"));
 
         Self {
             grid: grid.downgrade(),

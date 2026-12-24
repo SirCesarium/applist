@@ -4,8 +4,9 @@ use std::ffi::OsString;
 use std::fs;
 use std::iter;
 use std::path::{Path, PathBuf};
+use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use freedesktop_desktop_entry::Iter;
@@ -124,7 +125,7 @@ pub(crate) fn files_with_ids(dir: &Path) -> Vec<(String, PathBuf)> {
 enum CachedFile {
     Shim,
     Invalid,
-    Entry(DesktopEntry),
+    Entry(Box<DesktopEntry>),
 }
 
 #[derive(Debug, Clone)]
@@ -157,7 +158,7 @@ fn cached_content_with_stamp(
     {
         let cache = content_cache()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
 
         if let Some((stamp, content)) = cache.get(path)
             && stamp.0 == modified
@@ -170,7 +171,7 @@ fn cached_content_with_stamp(
     let content: Arc<str> = Arc::from(fs::read_to_string(path).ok()?);
     let mut cache = content_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(PoisonError::into_inner);
 
     cache.insert(path.to_path_buf(), ((modified, len), content.clone()));
 
@@ -260,9 +261,7 @@ fn ensure_disk_cache_loaded() {
         };
 
         {
-            let mut cache = parse_cache()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut cache = parse_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
             for (path, parse) in disk.files {
                 let Some((secs, nanos)) = parse.modified else {
@@ -289,7 +288,7 @@ fn ensure_disk_cache_loaded() {
         {
             let mut cache = package_cache()
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .unwrap_or_else(PoisonError::into_inner);
 
             for (path, package) in disk.packages {
                 let Some(modified) = parts_to_time(package.modified.0, package.modified.1) else {
@@ -316,9 +315,7 @@ fn persist_disk_cache() {
     };
 
     let files: Vec<(PathBuf, DiskParse)> = {
-        let cache = parse_cache()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = parse_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
         cache
             .iter()
@@ -339,7 +336,7 @@ fn persist_disk_cache() {
     let packages: Vec<(PathBuf, DiskPackage)> = {
         let cache = package_cache()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
 
         cache
             .iter()
@@ -376,7 +373,7 @@ fn persist_disk_cache() {
         path.file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("cache"),
-        std::process::id()
+        process::id()
     ));
 
     if fs::write(&temporary, &bytes).is_err() {
@@ -396,9 +393,7 @@ fn cached_entry(path: &Path) -> CachedFile {
     };
 
     {
-        let cache = parse_cache()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = parse_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
         if let Some(cached) = cache.get(path)
             && cached.modified == modified
@@ -416,15 +411,13 @@ fn cached_entry(path: &Path) -> CachedFile {
         CachedFile::Shim
     } else {
         match parse_desktop_entry_content(path, &content) {
-            Some(entry) => CachedFile::Entry(enrich_entry(entry, path)),
+            Some(entry) => CachedFile::Entry(Box::new(enrich_entry(entry, path))),
             None => CachedFile::Invalid,
         }
     };
 
     {
-        let mut cache = parse_cache()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cache = parse_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
         cache.insert(
             path.to_path_buf(),
@@ -503,10 +496,10 @@ where
     {
         let mut cache = package_cache()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         let mut failed = failed_package_cache()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         let cached_len = cache.len();
 
         cache.retain(|path, _| path.exists());
@@ -556,10 +549,10 @@ where
     );
     let mut cache = package_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(PoisonError::into_inner);
     let mut failed = failed_package_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(PoisonError::into_inner);
 
     for (path, source, before) in &missing {
         // Only successful lookups are cached: a package manager that was
@@ -649,7 +642,7 @@ fn scan_dirs(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
 
             let index = match file {
                 CachedFile::Entry(entry) => {
-                    apps.push(entry);
+                    apps.push(*entry);
                     Some(apps.len() - 1)
                 }
                 _ => None,
@@ -669,6 +662,7 @@ fn scan_applications() -> Vec<DesktopEntry> {
 /// Scans XDG and well-known application directories without querying packages.
 ///
 /// Package names stay empty; use [`package_names_for`] to resolve them later.
+#[must_use]
 pub fn applications_without_packages() -> Vec<DesktopEntry> {
     ensure_disk_cache_loaded();
 
@@ -680,6 +674,7 @@ pub fn applications_without_packages() -> Vec<DesktopEntry> {
 }
 
 /// Scans XDG and well-known application directories, deduplicated by desktop file ID.
+#[must_use]
 pub fn applications() -> Vec<DesktopEntry> {
     ensure_disk_cache_loaded();
 
@@ -692,6 +687,7 @@ pub fn applications() -> Vec<DesktopEntry> {
 }
 
 /// Resolves owning package names for entries, reusing the persistent cache.
+#[must_use]
 pub fn package_names_for(entries: &[DesktopEntry]) -> HashMap<PathBuf, String> {
     ensure_disk_cache_loaded();
 
@@ -706,11 +702,12 @@ pub fn package_names_for(entries: &[DesktopEntry]) -> HashMap<PathBuf, String> {
     packages
 }
 
+#[must_use]
 pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
     let apps = files_with_ids(dir)
         .into_iter()
         .filter_map(|(_, path)| match cached_entry(&path) {
-            CachedFile::Entry(entry) => Some(entry),
+            CachedFile::Entry(entry) => Some(*entry),
             _ => None,
         })
         .collect();
@@ -721,6 +718,7 @@ pub fn applications_in_dir(dir: &Path) -> Vec<DesktopEntry> {
 /// Scans the given directories in priority order, recording shadowed files on the winner.
 ///
 /// Package names are resolved for the winning entries using the normal package lookup.
+#[must_use]
 pub fn applications_in_dirs(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
     let apps = scan_dirs(dirs);
 
@@ -729,6 +727,8 @@ pub fn applications_in_dirs(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::collections::HashMap;
     use std::fs;
     use std::path::{Path, PathBuf};

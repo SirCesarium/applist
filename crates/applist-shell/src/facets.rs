@@ -4,6 +4,7 @@ pub const UI_FACETS: [FacetKind; 3] = [FacetKind::Status, FacetKind::Type, Facet
 
 /// Facets the panel must render: the always-visible ones plus any facet with an
 /// active selection, so filters set from shortcuts can always be cleared.
+#[must_use]
 pub fn active_facet_kinds(filter: &AppFilter) -> Vec<FacetKind> {
     let mut kinds = UI_FACETS.to_vec();
 
@@ -16,6 +17,7 @@ pub fn active_facet_kinds(filter: &AppFilter) -> Vec<FacetKind> {
     kinds
 }
 
+#[must_use]
 pub fn facet_title(kind: FacetKind) -> &'static str {
     match kind {
         FacetKind::Status => "Menu visibility",
@@ -25,14 +27,13 @@ pub fn facet_title(kind: FacetKind) -> &'static str {
     }
 }
 
+#[must_use]
 pub fn option_text(kind: FacetKind, value: &str, fallback: &str) -> String {
     let value_lower = value.trim().to_ascii_lowercase();
 
     let text = match (kind, value_lower.as_str()) {
-        (FacetKind::Status, "visible") => "Shown in menu",
-        (FacetKind::Status, "hidden") => "Hidden from menu",
-        (FacetKind::NoDisplay, "false") => "Shown in menu",
-        (FacetKind::NoDisplay, "true") => "Hidden from menu",
+        (FacetKind::Status, "visible") | (FacetKind::NoDisplay, "false") => "Shown in menu",
+        (FacetKind::Status, "hidden") | (FacetKind::NoDisplay, "true") => "Hidden from menu",
         (FacetKind::Hidden, "false") => "Not marked Hidden",
         (FacetKind::Hidden, "true") => "Marked Hidden",
         (FacetKind::OnlyShowIn, "none") => "No restriction",
@@ -60,6 +61,8 @@ pub fn option_text(kind: FacetKind, value: &str, fallback: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use super::*;
 
     #[test]

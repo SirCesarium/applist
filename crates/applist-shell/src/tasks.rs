@@ -125,7 +125,7 @@ fn collect_icons(apps: &[DesktopEntry]) -> HashMap<String, PathBuf> {
     let mut icons = HashMap::new();
 
     for app in apps {
-        let Some(icon) = app.icon.as_deref().map(|value| value.trim()) else {
+        let Some(icon) = app.icon.as_deref().map(str::trim) else {
             continue;
         };
         let path = Path::new(icon);

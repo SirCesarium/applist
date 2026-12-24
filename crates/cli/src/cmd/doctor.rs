@@ -1,16 +1,16 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
 use applist_core::desktop::{
-    IssueSeverity, applications, apply_fixes, current_desktops, diagnose_app, doctor_report,
+    Issue, IssueSeverity, applications, apply_fixes, current_desktops, diagnose_app, doctor_report,
     menu_hide_reason, resolve_icon,
 };
 use clap::Args;
 use console::style;
-use serde_json::to_string_pretty;
 
-use crate::cmd::{confirm, find_app};
+use crate::cmd::{confirm, find_app, print_json};
 
 #[derive(Args)]
 #[command(after_help = "\
@@ -24,6 +24,8 @@ Examples:
   applist doctor --fix --yes
 
 Exit status is 1 when errors are found; --strict also fails on warnings.")]
+// Command-line flags are independent switches parsed by clap.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Doctor {
     /// Print the full report as JSON
     #[arg(short, long)]
@@ -76,7 +78,7 @@ fn read_applist_mode(path: &Path) -> Option<String> {
     })
 }
 
-fn style_issue(issue: &applist_core::desktop::Issue) -> String {
+fn style_issue(issue: &Issue) -> String {
     let mut message = format!(
         "{} {}: {}",
         issue.severity.as_str(),
@@ -85,7 +87,7 @@ fn style_issue(issue: &applist_core::desktop::Issue) -> String {
     );
 
     if let Some(fix) = issue.fix {
-        message.push_str(&format!(" (auto-fixable: {})", fix.label()));
+        let _ = write!(message, " (auto-fixable: {})", fix.label());
     }
 
     match issue.severity {
@@ -109,8 +111,9 @@ impl Doctor {
         let report = doctor_report(&apps, &desktops);
 
         if self.json {
-            let output = to_string_pretty(&report).expect("serialize doctor report");
-            println!("{output}");
+            if !print_json(&report, "doctor report") {
+                return ExitCode::FAILURE;
+            }
         } else {
             let errors = report.error_count();
             let warnings = report.warning_count();
@@ -300,10 +303,10 @@ impl Why {
         println!(
             "Icon:       {} ({})",
             app.icon.as_deref().unwrap_or("-"),
-            icon_path
-                .as_deref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "not found".to_string())
+            icon_path.as_deref().map_or_else(
+                || "not found".to_string(),
+                |path| path.display().to_string()
+            )
         );
 
         if let Some(mode) = &applist_mode {

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::OnceLock;
 
+use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::discovery::{data_dirs, data_home, home_dir};
@@ -99,6 +100,7 @@ pub enum Source {
 
 impl Source {
     /// Returns the owning package manager when the source is packaged.
+    #[must_use]
     pub const fn package_manager(self) -> Option<PackageManager> {
         match self {
             Self::Package(manager) => Some(manager),
@@ -107,6 +109,7 @@ impl Source {
     }
 
     /// Stable lowercase identifier used in filters and serialized output.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Package(manager) => manager.as_str(),
@@ -117,6 +120,7 @@ impl Source {
     }
 
     /// Human-readable label for badges and reports.
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Package(manager) => manager.label(),
@@ -127,6 +131,7 @@ impl Source {
     }
 
     /// Short description of how the application was installed.
+    #[must_use]
     pub fn install_label(self) -> String {
         match self {
             Self::Package(PackageManager::Flatpak) => "Flatpak app".to_string(),
@@ -150,6 +155,7 @@ impl Source {
     }
 
     /// Detects the source of a `.desktop` file from its path.
+    #[must_use]
     pub fn from_path(path: &Path) -> Self {
         source_for_path(path)
     }
@@ -194,7 +200,7 @@ impl<'de> Deserialize<'de> for Source {
     {
         let value = String::deserialize(deserializer)?;
 
-        value.parse().map_err(serde::de::Error::custom)
+        value.parse().map_err(Error::custom)
     }
 }
 
@@ -298,6 +304,7 @@ fn is_nix_path(path: &Path, home: Option<&Path>) -> bool {
 }
 
 /// Returns the source label for a .desktop file path.
+#[must_use]
 pub fn source_for_path(path: &Path) -> Source {
     let home = home_dir();
     let data_home = data_home();
@@ -339,9 +346,7 @@ fn source_for_path_in(
         .iter()
         .any(|root| path.starts_with(root.join("applications")))
     {
-        return system_manager
-            .map(Source::Package)
-            .unwrap_or(Source::System);
+        return system_manager.map_or(Source::System, Source::Package);
     }
 
     Source::Unknown
@@ -362,6 +367,8 @@ pub(crate) fn flatpak_scope(path: &Path) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::path::{Path, PathBuf};
 
     use super::{

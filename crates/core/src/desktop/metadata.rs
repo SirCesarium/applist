@@ -25,6 +25,7 @@ impl AppMetadata {
     }
 
     /// True when no field could be resolved.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.version.is_none()
             && self.size_bytes.is_none()
@@ -35,6 +36,11 @@ impl AppMetadata {
 }
 
 /// Formats a byte count using binary units.
+#[must_use]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "display scaling only needs one decimal place"
+)]
 pub fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
     let mut value = bytes as f64;
@@ -52,6 +58,11 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "parsed sizes are non-negative rounded values that saturate at u64::MAX"
+)]
 pub(super) fn parse_size(text: &str) -> Option<u64> {
     let trimmed = text.trim();
     let split = trimmed
@@ -103,9 +114,7 @@ fn parse_pacman_info(text: &str) -> AppMetadata {
 }
 
 fn pacman_metadata(package: &str) -> AppMetadata {
-    command_stdout("pacman", &["-Qi", package])
-        .map(|output| parse_pacman_info(&output))
-        .unwrap_or_default()
+    command_stdout("pacman", &["-Qi", package]).map_or_default(|output| parse_pacman_info(&output))
 }
 
 fn apt_metadata(package: &str) -> AppMetadata {
@@ -143,9 +152,7 @@ fn parse_rpm_info(text: &str) -> AppMetadata {
 }
 
 fn rpm_metadata(package: &str) -> AppMetadata {
-    command_stdout("rpm", &["-qi", package])
-        .map(|output| parse_rpm_info(&output))
-        .unwrap_or_default()
+    command_stdout("rpm", &["-qi", package]).map_or_default(|output| parse_rpm_info(&output))
 }
 
 fn parse_flatpak_info(text: &str) -> AppMetadata {
@@ -163,8 +170,7 @@ fn parse_flatpak_info(text: &str) -> AppMetadata {
 fn flatpak_metadata(package: &str, path: &Path) -> AppMetadata {
     let scope = flatpak_scope(path);
     command_stdout("flatpak", &["info", scope, package])
-        .map(|output| parse_flatpak_info(&output))
-        .unwrap_or_default()
+        .map_or_default(|output| parse_flatpak_info(&output))
 }
 
 fn snap_metadata(package: &str) -> AppMetadata {
@@ -224,8 +230,7 @@ fn parse_apk_info(text: &str, package: &str) -> AppMetadata {
 
 fn apk_metadata(package: &str) -> AppMetadata {
     command_stdout("apk", &["info", "-a", package])
-        .map(|output| parse_apk_info(&output, package))
-        .unwrap_or_default()
+        .map_or_default(|output| parse_apk_info(&output, package))
 }
 
 fn xbps_metadata(package: &str) -> AppMetadata {
@@ -323,7 +328,7 @@ pub(super) fn local_size(app: &DesktopEntry) -> Option<u64> {
         .as_deref()
         .and_then(exec_program)
         .and_then(|program| fs::metadata(program).ok())
-        .filter(|metadata| metadata.is_file())
+        .filter(fs::Metadata::is_file)
         .map(|metadata| metadata.len())
 }
 
@@ -367,6 +372,8 @@ pub fn describe_app(app: &DesktopEntry) -> AppMetadata {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use super::{
         format_size, parse_apk_info, parse_flatpak_info, parse_pacman_info, parse_rpm_info,
         parse_size,

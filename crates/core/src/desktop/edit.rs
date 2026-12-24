@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
@@ -64,12 +65,11 @@ pub(crate) fn write_file(path: &Path, content: &str) -> Result<(), VisibilityErr
         .map(|name| name.to_string_lossy().into_owned());
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
+        .map_or_default(|duration| duration.as_nanos());
     let temp = parent.join(format!(
         ".{}.{}.{nanos}.tmp",
         name.as_deref().unwrap_or("applist"),
-        std::process::id()
+        process::id()
     ));
 
     let result = (|| -> io::Result<()> {
@@ -121,17 +121,17 @@ pub(crate) fn entry_key(content: &str, key: &str) -> Option<String> {
             continue;
         }
 
-        if let Some((name, value)) = trimmed.split_once('=') {
-            if name.trim() == key {
-                return Some(value.trim().to_string());
-            }
+        if let Some((name, value)) = trimmed.split_once('=')
+            && name.trim() == key
+        {
+            return Some(value.trim().to_string());
         }
     }
 
     None
 }
 
-fn rewrite_with_newline(content: &str, lines: Vec<String>) -> String {
+fn rewrite_with_newline(content: &str, lines: &[String]) -> String {
     let mut result = lines.join("\n");
 
     if content.ends_with('\n') {
@@ -162,17 +162,16 @@ pub(crate) fn set_entry_key(
             continue;
         }
 
-        if in_desktop_entry {
-            if let Some((name, _)) = trimmed.split_once('=') {
-                if name.trim() == key {
-                    if !found_key {
-                        output.push(format!("{key}={value}"));
-                        found_key = true;
-                    }
-
-                    continue;
-                }
+        if in_desktop_entry
+            && let Some((name, _)) = trimmed.split_once('=')
+            && name.trim() == key
+        {
+            if !found_key {
+                output.push(format!("{key}={value}"));
+                found_key = true;
             }
+
+            continue;
         }
 
         output.push(line.to_string());
@@ -182,16 +181,15 @@ pub(crate) fn set_entry_key(
         return Err(VisibilityError::MissingSection);
     }
 
-    if !found_key {
-        if let Some(position) = output
+    if !found_key
+        && let Some(position) = output
             .iter()
             .position(|line| line.trim() == "[Desktop Entry]")
-        {
-            output.insert(position + 1, format!("{key}={value}"));
-        }
+    {
+        output.insert(position + 1, format!("{key}={value}"));
     }
 
-    Ok(rewrite_with_newline(content, output))
+    Ok(rewrite_with_newline(content, &output))
 }
 
 /// Removes every occurrence of a key from the `[Desktop Entry]` section.
@@ -210,12 +208,11 @@ pub(crate) fn remove_entry_key(content: &str, key: &str) -> Result<String, Visib
             continue;
         }
 
-        if in_desktop_entry {
-            if let Some((name, _)) = trimmed.split_once('=') {
-                if name.trim() == key {
-                    continue;
-                }
-            }
+        if in_desktop_entry
+            && let Some((name, _)) = trimmed.split_once('=')
+            && name.trim() == key
+        {
+            continue;
         }
 
         output.push(line.to_string());
@@ -225,7 +222,7 @@ pub(crate) fn remove_entry_key(content: &str, key: &str) -> Result<String, Visib
         return Err(VisibilityError::MissingSection);
     }
 
-    Ok(rewrite_with_newline(content, output))
+    Ok(rewrite_with_newline(content, &output))
 }
 
 pub(crate) fn set_no_display(content: &str, hidden: bool) -> Result<String, VisibilityError> {

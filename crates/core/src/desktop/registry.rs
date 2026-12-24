@@ -35,6 +35,7 @@ pub struct AppRegistry {
 
 impl AppRegistry {
     /// Loads all discovered applications and resolves their packages.
+    #[must_use]
     pub fn load() -> Self {
         Self {
             apps: applications(),
@@ -42,6 +43,7 @@ impl AppRegistry {
     }
 
     /// Builds a registry from an already-resolved application list.
+    #[must_use]
     pub fn from_apps(apps: Vec<DesktopEntry>) -> Self {
         Self { apps }
     }
@@ -52,26 +54,35 @@ impl AppRegistry {
     }
 
     /// Borrows the cached applications.
+    #[must_use]
     pub fn apps(&self) -> &[DesktopEntry] {
         &self.apps
     }
 
     /// Finds an application by exact desktop entry ID (case-insensitive).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LookupError::EmptyQuery`] for a blank query and
+    /// [`LookupError::NotFound`] when no entry matches.
     pub fn find(&self, query: &str) -> Result<&DesktopEntry, LookupError> {
         lookup(&self.apps, query)
     }
 
     /// Fuzzy-searches applications by name, ID and package.
+    #[must_use]
     pub fn search(&self, query: &str, limit: usize) -> Vec<&DesktopEntry> {
         search(&self.apps, query, limit)
     }
 
     /// Returns suggestions for a query that did not match an exact ID.
+    #[must_use]
     pub fn suggestions(&self, query: &str, limit: usize) -> Vec<&DesktopEntry> {
         suggestions(&self.apps, query, limit)
     }
 
     /// Filters cached applications and returns facet counts for the selection.
+    #[must_use]
     pub fn filter(&self, filter: &AppFilter, desktops: &[String]) -> FilterResult<'_> {
         filter_apps(&self.apps, desktops, filter)
     }
@@ -80,6 +91,10 @@ impl AppRegistry {
     ///
     /// The initial registry is `self`; subsequent snapshots arrive on the returned
     /// receiver. Dropping the watcher stops the background refresh thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns the notify error when the filesystem watcher cannot be created.
     pub fn watch(&self) -> Result<(RegistryWatcher, Receiver<AppRegistry>), notify::Error> {
         let (watcher, changes) = AppWatcher::watch()?;
 
@@ -125,20 +140,22 @@ fn score(matcher: &SkimMatcherV2, entry: &DesktopEntry, query: &str) -> Option<i
 }
 
 /// Ranked fuzzy search over applications.
+#[must_use]
 pub fn search<'a>(apps: &'a [DesktopEntry], query: &str, limit: usize) -> Vec<&'a DesktopEntry> {
     let matcher = SkimMatcherV2::default().smart_case();
-    let mut matches: Vec<(i64, &DesktopEntry)> = apps
+    let mut ranked: Vec<(i64, &DesktopEntry)> = apps
         .iter()
         .filter_map(|entry| score(&matcher, entry, query).map(|score| (score, entry)))
         .collect();
 
-    matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
-    matches.truncate(limit);
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    ranked.truncate(limit);
 
-    matches.into_iter().map(|(_, entry)| entry).collect()
+    ranked.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// Top fuzzy suggestions for a query.
+#[must_use]
 pub fn suggestions<'a>(
     apps: &'a [DesktopEntry],
     query: &str,
@@ -148,6 +165,11 @@ pub fn suggestions<'a>(
 }
 
 /// Resolves an exact desktop entry ID, returning suggestions on failure.
+///
+/// # Errors
+///
+/// Returns [`LookupError::EmptyQuery`] for a blank query and
+/// [`LookupError::NotFound`] with fuzzy suggestions when no entry matches.
 pub fn lookup<'a>(apps: &'a [DesktopEntry], query: &str) -> Result<&'a DesktopEntry, LookupError> {
     let needle = query.trim();
 
@@ -169,6 +191,8 @@ pub fn lookup<'a>(apps: &'a [DesktopEntry], query: &str) -> Result<&'a DesktopEn
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::path::PathBuf;
 
     use super::{AppRegistry, LookupError};

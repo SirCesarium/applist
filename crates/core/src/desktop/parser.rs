@@ -32,9 +32,11 @@ pub fn parse_desktop_entry_content(path: &Path, content: &str) -> Option<Desktop
     }
 
     let locales = locales();
-    let name = entry.name(locales).map(|name| name.into_owned());
-    let generic_name = entry.generic_name(locales).map(|value| value.into_owned());
-    let comment = entry.comment(locales).map(|value| value.into_owned());
+    let name = entry.name(locales).map(std::borrow::Cow::into_owned);
+    let generic_name = entry
+        .generic_name(locales)
+        .map(std::borrow::Cow::into_owned);
+    let comment = entry.comment(locales).map(std::borrow::Cow::into_owned);
     let categories = split_list(entry.categories());
     let keywords = entry
         .keywords(locales)
@@ -67,6 +69,7 @@ pub fn parse_desktop_entry_content(path: &Path, content: &str) -> Option<Desktop
 }
 
 /// Parses a .desktop file into the applist entry model.
+#[must_use]
 pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
     let content = fs::read_to_string(path).ok()?;
 

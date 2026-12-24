@@ -16,6 +16,10 @@ pub struct AppWatcher {
 
 impl AppWatcher {
     /// Watches all known application directories and notifies on changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a notify error when the filesystem watcher cannot be created.
     pub fn watch() -> Result<(Self, Receiver<()>), notify::Error> {
         watch_dirs(search_dirs())
     }
@@ -28,6 +32,10 @@ fn is_shim_path(path: &Path) -> bool {
 }
 
 /// Watches the given directories, debouncing bursts into a single notification.
+///
+/// # Errors
+///
+/// Returns a notify error when the filesystem watcher cannot be created.
 pub fn watch_dirs<I>(dirs: I) -> Result<(AppWatcher, Receiver<()>), notify::Error>
 where
     I: IntoIterator<Item = PathBuf>,
@@ -73,6 +81,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::fs;
     use std::path::PathBuf;
     use std::sync::mpsc::RecvTimeoutError;

@@ -15,6 +15,7 @@ use gtk::{
 use crate::app::{Scope, State, Ui, ensure_preferences, request_view, save_preferences};
 use crate::features::applications::{SortMenu, sort_icon_name};
 use crate::features::overview::refresh_overview_diagnostics;
+use crate::widgets::template_object;
 
 fn set_visible(widget: &impl IsA<gtk::Widget>, visible: bool) {
     if widget.is_visible() != visible {
@@ -127,10 +128,12 @@ struct FacetControl {
     options: Vec<CheckControl>,
 }
 
+type FacetSignature = Vec<(FacetKind, Vec<String>)>;
+
 #[derive(Clone)]
 struct FilterSection {
     host: WeakRef<ExpanderRow>,
-    signature: Rc<RefCell<Vec<(FacetKind, Vec<String>)>>>,
+    signature: Rc<RefCell<FacetSignature>>,
     controls: Rc<RefCell<Vec<FacetControl>>>,
 }
 
@@ -173,7 +176,7 @@ impl FilterSection {
         }
 
         let desired = collect_preference_facets(base_facets, filter);
-        let signature: Vec<(FacetKind, Vec<String>)> = desired
+        let signature: FacetSignature = desired
             .iter()
             .map(|facet| {
                 (
@@ -343,43 +346,28 @@ impl PreferencesUi {
     }
 
     pub fn from_builder(builder: &Builder) -> Self {
-        let page: NavigationPage = builder.object("preferences_page").unwrap();
+        let page: NavigationPage = template_object(builder, "preferences_page");
         let overview_filters_expander: ExpanderRow =
-            builder.object("overview_filters_expander").unwrap();
+            template_object(builder, "overview_filters_expander");
         let switch = |name: &str| -> WeakRef<SwitchRow> {
-            builder.object::<SwitchRow>(name).unwrap().downgrade()
+            template_object::<SwitchRow>(builder, name).downgrade()
         };
 
         Self {
             page: Rc::new(RefCell::new(Some(page))),
             overview_same: switch("overview_same"),
-            overview_sort: builder
-                .object::<MenuButton>("overview_sort")
-                .unwrap()
+            overview_sort: template_object::<MenuButton>(builder, "overview_sort").downgrade(),
+            overview_sort_label: template_object::<Label>(builder, "overview_sort_label")
                 .downgrade(),
-            overview_sort_label: builder
-                .object::<Label>("overview_sort_label")
-                .unwrap()
+            overview_sort_row: template_object::<ActionRow>(builder, "overview_sort_row")
                 .downgrade(),
-            overview_sort_row: builder
-                .object::<ActionRow>("overview_sort_row")
-                .unwrap()
+            overview_direction: template_object::<MenuButton>(builder, "overview_direction")
                 .downgrade(),
-            overview_direction: builder
-                .object::<MenuButton>("overview_direction")
-                .unwrap()
+            overview_direction_icon: template_object::<Image>(builder, "overview_direction_icon")
                 .downgrade(),
-            overview_direction_icon: builder
-                .object::<Image>("overview_direction_icon")
-                .unwrap()
+            overview_direction_label: template_object::<Label>(builder, "overview_direction_label")
                 .downgrade(),
-            overview_direction_label: builder
-                .object::<Label>("overview_direction_label")
-                .unwrap()
-                .downgrade(),
-            overview_direction_row: builder
-                .object::<ActionRow>("overview_direction_row")
-                .unwrap()
+            overview_direction_row: template_object::<ActionRow>(builder, "overview_direction_row")
                 .downgrade(),
             overview_sort_menu: SortMenu::new(),
             overview_direction_menu: DirectionMenu::new(),
@@ -570,8 +558,7 @@ pub(crate) fn sync_preferences(ui: &Ui) {
         let base_facets = state
             .view
             .as_ref()
-            .map(|view| view.base_facets.clone())
-            .unwrap_or_default();
+            .map_or_default(|view| view.base_facets.clone());
         let overview_filter = state.own_filter(Scope::Overview).clone();
 
         (loaded, base_facets, overview_filter, custom)

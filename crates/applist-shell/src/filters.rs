@@ -28,6 +28,8 @@ pub struct PreferenceFacet {
     pub options: Vec<PreferenceOption>,
 }
 
+// View flags mirror independent readiness, linking and filtering states.
+#[allow(clippy::struct_excessive_bools)]
 pub struct PanelState {
     pub loaded: bool,
     pub filters_enabled: bool,
@@ -38,6 +40,7 @@ pub struct PanelState {
     pub base_facets: Vec<Facet>,
 }
 
+#[must_use]
 pub fn current_count(facets: &[Facet], kind: FacetKind, value: &str) -> usize {
     facets
         .iter()
@@ -52,6 +55,7 @@ pub fn current_count(facets: &[Facet], kind: FacetKind, value: &str) -> usize {
 }
 
 /// Builds the options shown in an inline filter panel.
+#[must_use]
 pub fn collect_filter_groups(
     facets: &[Facet],
     base_facets: &[Facet],
@@ -112,6 +116,7 @@ pub fn collect_filter_groups(
 }
 
 /// Builds the overview preference facets shown in the preferences page.
+#[must_use]
 pub fn collect_preference_facets(
     base_facets: &[Facet],
     filter: &AppFilter,
@@ -152,6 +157,7 @@ pub fn collect_preference_facets(
     desired
 }
 
+#[must_use]
 pub fn panel_state(state: &State, scope: Scope) -> PanelState {
     let filter = state.effective_filter(scope);
     let filters_enabled = state.effective_filters_enabled(scope);
@@ -161,13 +167,11 @@ pub fn panel_state(state: &State, scope: Scope) -> PanelState {
     let facets = state
         .view
         .as_ref()
-        .map(|view| view.facets.clone())
-        .unwrap_or_default();
+        .map_or_default(|view| view.facets.clone());
     let base_facets = state
         .view
         .as_ref()
-        .map(|view| view.base_facets.clone())
-        .unwrap_or_default();
+        .map_or_default(|view| view.base_facets.clone());
 
     PanelState {
         loaded: state.loaded && state.view.is_some() && diagnostics_ready,
@@ -182,6 +186,8 @@ pub fn panel_state(state: &State, scope: Scope) -> PanelState {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use applist_core::desktop::FacetOption;
 
     use super::*;

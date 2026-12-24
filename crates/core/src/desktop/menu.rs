@@ -15,6 +15,7 @@ pub enum MenuHide {
 
 impl MenuHide {
     /// Short human-readable description of the exclusion reason.
+    #[must_use]
     pub fn reason(self) -> &'static str {
         match self {
             Self::Hidden => "Hidden=true",
@@ -46,6 +47,7 @@ fn matches_desktop(names: &[String], desktops: &[String]) -> bool {
 }
 
 /// Checks the menu visibility rules for a desktop entry in the given desktops.
+#[must_use]
 pub fn menu_hide_reason(entry: &DesktopEntry, desktops: &[String]) -> Option<MenuHide> {
     if entry.is_hidden {
         return Some(MenuHide::Hidden);
@@ -67,22 +69,24 @@ pub fn menu_hide_reason(entry: &DesktopEntry, desktops: &[String]) -> Option<Men
         .try_exec
         .as_deref()
         .filter(|value| !value.trim().is_empty())
+        && !executable_exists(try_exec)
     {
-        if !executable_exists(try_exec) {
-            return Some(MenuHide::MissingTryExec);
-        }
+        return Some(MenuHide::MissingTryExec);
     }
 
     None
 }
 
 /// True when the entry would be shown in an application menu on the given desktops.
+#[must_use]
 pub fn shown_in_desktop(entry: &DesktopEntry, desktops: &[String]) -> bool {
     menu_hide_reason(entry, desktops).is_none()
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::path::PathBuf;
 
     use super::{MenuHide, current_desktops, menu_hide_reason, shown_in_desktop};
@@ -112,7 +116,7 @@ mod tests {
     }
 
     fn desktops(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| name.to_string()).collect()
+        names.iter().map(ToString::to_string).collect()
     }
 
     #[test]

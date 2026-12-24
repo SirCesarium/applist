@@ -9,7 +9,8 @@ use gtk::{Box, Builder, Button, Grid, Image, Label};
 
 use crate::app::Ui;
 use crate::widgets::{
-    OverviewCard, clear_box, clear_grid, issue_row, orphan_row, overview_card, skeleton_problem_row,
+    OverviewCard, clear_box, clear_grid, issue_row, orphan_row, overview_card,
+    skeleton_problem_row, template_object,
 };
 
 #[derive(Clone)]
@@ -32,19 +33,19 @@ pub struct OverviewUi {
 
 impl OverviewUi {
     pub fn from_builder(builder: &Builder) -> Self {
-        let grid: Grid = builder.object("overview_apps").unwrap();
-        let stat_installed: Label = builder.object("stat_installed").unwrap();
-        let stat_installed_label: Label = builder.object("stat_installed_label").unwrap();
-        let stat_installed_button: Button = builder.object("stat_installed_button").unwrap();
-        let stat_hidden: Label = builder.object("stat_hidden").unwrap();
-        let stat_hidden_label: Label = builder.object("stat_hidden_label").unwrap();
-        let stat_hidden_button: Button = builder.object("stat_hidden_button").unwrap();
-        let stat_issues: Label = builder.object("stat_issues").unwrap();
-        let stat_issues_label: Label = builder.object("stat_issues_label").unwrap();
-        let problems_box: Box = builder.object("problems_box").unwrap();
-        let stat_issues_icon: Image = builder.object("stat_issues_icon").unwrap();
-        let stat_issues_card: Button = builder.object("stat_issues_card").unwrap();
-        let problems_section: Box = builder.object("problems_section").unwrap();
+        let grid: Grid = template_object(builder, "overview_apps");
+        let stat_installed: Label = template_object(builder, "stat_installed");
+        let stat_installed_label: Label = template_object(builder, "stat_installed_label");
+        let stat_installed_button: Button = template_object(builder, "stat_installed_button");
+        let stat_hidden: Label = template_object(builder, "stat_hidden");
+        let stat_hidden_label: Label = template_object(builder, "stat_hidden_label");
+        let stat_hidden_button: Button = template_object(builder, "stat_hidden_button");
+        let stat_issues: Label = template_object(builder, "stat_issues");
+        let stat_issues_label: Label = template_object(builder, "stat_issues_label");
+        let problems_box: Box = template_object(builder, "problems_box");
+        let stat_issues_icon: Image = template_object(builder, "stat_issues_icon");
+        let stat_issues_card: Button = template_object(builder, "stat_issues_card");
+        let problems_section: Box = template_object(builder, "problems_section");
 
         Self {
             grid: grid.downgrade(),
@@ -214,7 +215,9 @@ fn refresh_cards(ui: &Ui, apps: &[DesktopEntry], visible_indices: &[usize]) {
 
         card.fade
             .set_visible(visible_indices.len() > 12 && index >= 9);
-        grid.attach(&card.root, (index % 3) as i32, (index / 3) as i32, 1, 1);
+        let column = i32::try_from(index % 3).unwrap_or(i32::MAX);
+        let row = i32::try_from(index / 3).unwrap_or(i32::MAX);
+        grid.attach(&card.root, column, row, 1, 1);
     }
 
     let shown: Vec<String> = visible_indices

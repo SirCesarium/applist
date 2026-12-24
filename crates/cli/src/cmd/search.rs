@@ -2,9 +2,9 @@ use applist_core::desktop::{
     AppRegistry, DesktopEntry, FilterResult, current_desktops, filter_apps_with_sizes,
 };
 use clap::Args;
-use serde_json::to_string_pretty;
 
 use super::filter::{FilterArgs, print_facets};
+use super::print_json;
 
 #[derive(Args)]
 pub struct Search {
@@ -36,13 +36,11 @@ impl Search {
         let show_facets = self.filter.wants_facets();
 
         if self.json {
-            let output = if show_facets {
-                to_string_pretty(&FilterResult { apps, facets })
+            if show_facets {
+                print_json(&FilterResult { apps, facets }, "applications");
             } else {
-                to_string_pretty(&apps)
+                print_json(&apps, "applications");
             }
-            .expect("serialize applications");
-            println!("{output}");
             return;
         }
 

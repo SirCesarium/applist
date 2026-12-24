@@ -127,7 +127,7 @@ impl Uninstall {
                 for (id, result) in remove_overrides_for(&plan.affected) {
                     match result {
                         Ok(_) => {
-                            println!("  {} override for {id}", style("removed").green().bold())
+                            println!("  {} override for {id}", style("removed").green().bold());
                         }
                         Err(error) => eprintln!(
                             "{} could not remove override for {id}: {error}",

@@ -34,6 +34,11 @@ pub struct ExecutionReport {
 
 /// Abstraction over process spawning so frontends and tests can supply their own runner.
 pub trait CommandRunner {
+    /// Runs the command and waits for its exit status.
+    ///
+    /// # Errors
+    ///
+    /// Returns the underlying I/O error when the process cannot be started.
     fn run(&self, program: &Path, args: &[String]) -> io::Result<ProcessStatus>;
 }
 
@@ -83,6 +88,12 @@ where
     }
 }
 
+/// Executes an uninstall command with an explicit lookup and runner.
+///
+/// # Errors
+///
+/// Returns an error when the command cannot be resolved, spawned or authenticated,
+/// or when the package manager exits unsuccessfully.
 pub fn execute_with_lookup<R, F>(
     plan: &UninstallPlan,
     policy: ElevationPolicy,
@@ -159,6 +170,11 @@ where
 }
 
 /// Executes an uninstall command with the given runner.
+///
+/// # Errors
+///
+/// Returns an error when the command cannot be resolved, spawned or authenticated,
+/// or when the package manager exits unsuccessfully.
 pub fn execute_uninstall_with<R>(
     plan: &UninstallPlan,
     policy: ElevationPolicy,
@@ -171,6 +187,11 @@ where
 }
 
 /// Executes an uninstall command using the system process runner.
+///
+/// # Errors
+///
+/// Returns an error when the command cannot be resolved, spawned or authenticated,
+/// or when the package manager exits unsuccessfully.
 pub fn execute_uninstall(
     plan: &UninstallPlan,
     policy: ElevationPolicy,
@@ -180,6 +201,8 @@ pub fn execute_uninstall(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::io;
@@ -239,11 +262,11 @@ mod tests {
         }
     }
 
-    fn ok() -> io::Result<ProcessStatus> {
-        Ok(ProcessStatus {
+    fn ok() -> ProcessStatus {
+        ProcessStatus {
             success: true,
             code: Some(0),
-        })
+        }
     }
 
     #[test]
@@ -253,7 +276,7 @@ mod tests {
                 success: false,
                 code: Some(127),
             }),
-            ok(),
+            Ok(ok()),
         ]);
 
         let report = execute_with_lookup(
@@ -309,7 +332,7 @@ mod tests {
 
     #[test]
     fn executes_direct_flatpak_without_root() {
-        let runner = FakeRunner::new(vec![ok()]);
+        let runner = FakeRunner::new(vec![Ok(ok())]);
         let report = execute_with_lookup(
             &root_plan(false),
             ElevationPolicy::cli(false),

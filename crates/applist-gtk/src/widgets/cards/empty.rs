@@ -4,6 +4,7 @@ use applist_shell::commands;
 use gtk::Button;
 
 use crate::app::{Scope, Ui, request_view, save_preferences};
+use crate::features::preferences::sync_if_built;
 
 pub fn empty_applications_card(ui: &Ui) -> StatusPage {
     let status = StatusPage::builder()
@@ -22,7 +23,7 @@ pub fn empty_applications_card(ui: &Ui) -> StatusPage {
         commands::reset_scope_filter(&mut ui_reset.state.borrow_mut(), Scope::Applications);
 
         save_preferences(&ui_reset);
-        crate::features::preferences::sync_if_built(&ui_reset);
+        sync_if_built(&ui_reset);
         request_view(&ui_reset);
     });
 

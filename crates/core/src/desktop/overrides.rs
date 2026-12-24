@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +35,7 @@ pub enum OverrideKind {
 }
 
 impl OverrideKind {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             OverrideKind::Generated => "generated",
@@ -89,6 +91,7 @@ fn collect_shadows(apps_dir: &Path, dirs: &[PathBuf]) -> HashMap<String, PathBuf
 }
 
 /// Lists applist-managed overrides in `apps_dir`, resolving shadows from `dirs`.
+#[must_use]
 pub fn list_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<AppOverride> {
     if !apps_dir.is_dir() {
         return Vec::new();
@@ -133,6 +136,7 @@ pub fn list_overrides_in(apps_dir: &Path, dirs: &[PathBuf]) -> Vec<AppOverride> 
 }
 
 /// Lists all applist-managed overrides in the user's applications directory.
+#[must_use]
 pub fn list_overrides() -> Vec<AppOverride> {
     let Ok(apps_dir) = local_apps_dir() else {
         return Vec::new();
@@ -145,6 +149,7 @@ pub fn list_overrides() -> Vec<AppOverride> {
 ///
 /// Used after uninstalling a package so the overrides created for its desktop
 /// entries do not linger as orphans.
+#[must_use]
 pub fn remove_overrides_for(
     ids: &[String],
 ) -> Vec<(String, Result<OverrideRemoval, OverrideError>)> {
@@ -175,10 +180,14 @@ fn remove_overrides_for_in(
 }
 
 /// Removes an applist-managed override, restoring in-place edits to their previous value.
+///
+/// # Errors
+///
+/// Returns an error when the managed file cannot be read, rewritten or removed.
 pub fn remove_override(over: &AppOverride) -> Result<OverrideRemoval, OverrideError> {
     match over.kind {
         OverrideKind::Generated => {
-            std::fs::remove_file(&over.path).map_err(|source| OverrideError::Remove {
+            fs::remove_file(&over.path).map_err(|source| OverrideError::Remove {
                 path: over.path.clone(),
                 source,
             })?;
@@ -208,6 +217,8 @@ pub fn remove_override(over: &AppOverride) -> Result<OverrideRemoval, OverrideEr
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};

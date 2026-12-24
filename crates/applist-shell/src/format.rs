@@ -1,5 +1,6 @@
 use applist_core::desktop::DesktopEntry;
 
+#[must_use]
 pub fn app_display_name(app: &DesktopEntry) -> String {
     app.name
         .as_deref()
@@ -18,6 +19,7 @@ pub fn app_card_subtitle(app: &DesktopEntry) -> String {
 }
 
 /// Renders package-manager install timestamps as `Dec 20, 2026 · 19:48`.
+#[must_use]
 pub fn format_install_date(raw: &str) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -75,6 +77,8 @@ pub fn format_install_date(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::path::PathBuf;
 
     use applist_core::desktop::Source;

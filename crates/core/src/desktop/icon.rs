@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
 use freedesktop_icons::lookup;
@@ -38,9 +38,7 @@ fn explicit_theme() -> &'static Mutex<Option<String>> {
 }
 
 fn current_theme() -> String {
-    let mut cached = theme_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cached = theme_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
     if let Some(theme) = cached.as_ref() {
         return theme.clone();
@@ -53,9 +51,7 @@ fn current_theme() -> String {
 }
 
 fn reset_theme_cache() {
-    *theme_cache()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *theme_cache().lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Overrides the icon theme used for lookup, for toolkits that already know the
@@ -68,7 +64,7 @@ pub fn set_icon_theme(theme: Option<&str>) {
 
     *explicit_theme()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = theme;
+        .unwrap_or_else(PoisonError::into_inner) = theme;
 
     reset_theme_cache();
 }
@@ -77,7 +73,7 @@ pub fn set_icon_theme(theme: Option<&str>) {
 pub fn clear_icon_caches() {
     icon_cache()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(PoisonError::into_inner)
         .clear();
 
     reset_theme_cache();
@@ -277,22 +273,22 @@ fn read_desktop_environment_theme() -> Option<String> {
             .or_else(|| read_lxqt_theme(&config_home));
     }
 
-    if desktop_matches(&desktops, &["KDE", "Plasma"]) {
-        if let Some(theme) = read_kde_theme(&config_home) {
-            return Some(theme);
-        }
+    if desktop_matches(&desktops, &["KDE", "Plasma"])
+        && let Some(theme) = read_kde_theme(&config_home)
+    {
+        return Some(theme);
     }
 
-    if desktop_matches(&desktops, &["XFCE"]) {
-        if let Some(theme) = read_xfce_theme(&config_home) {
-            return Some(theme);
-        }
+    if desktop_matches(&desktops, &["XFCE"])
+        && let Some(theme) = read_xfce_theme(&config_home)
+    {
+        return Some(theme);
     }
 
-    if desktop_matches(&desktops, &["LXQt"]) {
-        if let Some(theme) = read_lxqt_theme(&config_home) {
-            return Some(theme);
-        }
+    if desktop_matches(&desktops, &["LXQt"])
+        && let Some(theme) = read_lxqt_theme(&config_home)
+    {
+        return Some(theme);
     }
 
     None
@@ -319,7 +315,7 @@ fn read_gsettings_theme() -> Option<String> {
 fn resolve_active_theme() -> String {
     let explicit = explicit_theme()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(PoisonError::into_inner)
         .clone();
 
     explicit
@@ -330,6 +326,7 @@ fn resolve_active_theme() -> String {
 }
 
 /// Returns true when the file is a raster image according to its magic bytes.
+#[must_use]
 pub fn is_raster_image(path: &Path) -> bool {
     get_from_path(path)
         .ok()
@@ -354,6 +351,7 @@ fn lookup_by_size(icon: &str, theme: &str, raster_only: bool) -> Option<PathBuf>
 }
 
 /// Resolves an Icon value from a .desktop file to an image file on disk.
+#[must_use]
 pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
     let icon = icon.trim();
 
@@ -365,6 +363,7 @@ pub fn resolve_icon(icon: &str) -> Option<PathBuf> {
 }
 
 /// Like [`resolve_icon`], but prefers a raster image when one exists.
+#[must_use]
 pub fn resolve_raster_icon(icon: &str) -> Option<PathBuf> {
     let icon = icon.trim();
 
@@ -393,9 +392,7 @@ fn resolve_icon_cached(icon: &str, raster_only: bool) -> Option<PathBuf> {
     let key = (icon.to_string(), raster_only);
 
     {
-        let cache = icon_cache()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = icon_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
         if let Some(cached) = cache.get(&key)
             && cached.theme == theme
@@ -473,13 +470,20 @@ pub struct IconImage {
     pub rgba: Vec<u8>,
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn scale_length(value: f32, scale: f32) -> u32 {
+    // SVG dimensions are positive and bounded by the requested icon size.
+    (value * scale).ceil().max(1.0) as u32
+}
+
 fn render_svg(data: &[u8], max_size: u32) -> Option<IconImage> {
     let tree = Tree::from_data(data, &Options::default(), &Resolvers::default()).ok()?;
     let size = tree.size();
     let longest = size.width().max(size.height()).max(1.0);
-    let scale = max_size.max(1) as f32 / longest;
-    let width = (size.width() * scale).ceil().max(1.0) as u32;
-    let height = (size.height() * scale).ceil().max(1.0) as u32;
+    let target = f32::from(u16::try_from(max_size.max(1)).unwrap_or(u16::MAX));
+    let scale = target / longest;
+    let width = scale_length(size.width(), scale);
+    let height = scale_length(size.height(), scale);
     let mut pixmap = Pixmap::new(width, height)?;
 
     render_tree(
@@ -496,6 +500,7 @@ fn render_svg(data: &[u8], max_size: u32) -> Option<IconImage> {
 }
 
 /// Loads and decodes an icon file as RGBA, scaling it down to fit `max_size`.
+#[must_use]
 pub fn load_icon_file(path: &Path, max_size: u32) -> Option<IconImage> {
     let max_size = max_size.max(1);
 
@@ -528,6 +533,7 @@ pub fn load_icon_file(path: &Path, max_size: u32) -> Option<IconImage> {
 }
 
 /// Resolves an Icon value and decodes it as RGBA for GUI toolkits.
+#[must_use]
 pub fn load_icon(icon: &str, max_size: u32) -> Option<IconImage> {
     let path = resolve_raster_icon(icon)?;
 
@@ -547,6 +553,7 @@ pub struct IconCache {
 }
 
 impl IconCache {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -599,10 +606,7 @@ impl IconCache {
 
     /// Number of cached icon variants.
     pub fn len(&self) -> usize {
-        self.entries
-            .lock()
-            .map(|entries| entries.len())
-            .unwrap_or(0)
+        self.entries.lock().map_or(0, |entries| entries.len())
     }
 
     /// Returns true when nothing is cached.
@@ -613,6 +617,8 @@ impl IconCache {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -626,7 +632,7 @@ mod tests {
     };
 
     fn desktops(names: &[&str]) -> Vec<String> {
-        names.iter().map(|name| name.to_string()).collect()
+        names.iter().map(ToString::to_string).collect()
     }
 
     fn temp_dir() -> PathBuf {

@@ -33,7 +33,7 @@ pub enum Msg {
         reload: bool,
     },
     UninstallReady {
-        app: DesktopEntry,
+        app: Box<DesktopEntry>,
         plan: UninstallPlan,
         command: String,
     },
@@ -115,6 +115,8 @@ pub struct ViewData {
 }
 
 /// Presentation-agnostic state shared by the graphical shells.
+// Each flag tracks an independent asynchronous request or persisted setting.
+#[allow(clippy::struct_excessive_bools)]
 pub struct State {
     pub apps: Arc<Vec<DesktopEntry>>,
     pub desktops: Vec<String>,
@@ -154,6 +156,7 @@ pub struct State {
 }
 
 impl State {
+    #[must_use]
     pub fn new() -> Self {
         Self::from_loaded_preferences(preferences::load())
     }
@@ -203,14 +206,17 @@ impl State {
         Self::from_loaded_preferences(preferences::defaults())
     }
 
+    #[must_use]
     pub fn is_current_load(&self, load_id: u64) -> bool {
         self.load_generation == load_id
     }
 
+    #[must_use]
     pub fn is_current_view(&self, load_id: u64, generation: u64) -> bool {
         self.load_generation == load_id && self.view_generation == generation
     }
 
+    #[must_use]
     pub fn own_filter(&self, scope: Scope) -> &AppFilter {
         match scope {
             Scope::Applications => &self.filter,
@@ -225,6 +231,7 @@ impl State {
         }
     }
 
+    #[must_use]
     pub fn own_sort(&self, scope: Scope) -> AppSort {
         self.own_filter(scope)
             .sort()
@@ -235,6 +242,7 @@ impl State {
         self.own_filter_mut(scope).set_sort(Some(sort));
     }
 
+    #[must_use]
     pub fn own_filters_enabled(&self, scope: Scope) -> bool {
         match scope {
             Scope::Applications => self.filters_enabled,
@@ -249,6 +257,7 @@ impl State {
         }
     }
 
+    #[must_use]
     pub fn follows_other_sort(&self, scope: Scope) -> bool {
         match scope {
             Scope::Applications => self.apps_sort_same_as_overview,
@@ -256,6 +265,7 @@ impl State {
         }
     }
 
+    #[must_use]
     pub fn follows_other_filter(&self, scope: Scope) -> bool {
         match scope {
             Scope::Applications => self.apps_filter_same_as_overview,
@@ -325,15 +335,18 @@ impl State {
         }
     }
 
+    #[must_use]
     pub fn effective_sort(&self, scope: Scope) -> AppSort {
         self.own_sort(self.sort_source(scope))
     }
 
+    #[must_use]
     pub fn effective_filters_enabled(&self, scope: Scope) -> bool {
         self.own_filters_enabled(self.filter_source(scope))
     }
 
     /// Resolves linked sort and filters into the filter sent to the core index.
+    #[must_use]
     pub fn effective_filter(&self, scope: Scope) -> AppFilter {
         let source = self.filter_source(scope);
         // Overview only has custom filters when it stops following Applications,
@@ -352,6 +365,13 @@ impl State {
     }
 }
 
+impl Default for State {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[must_use]
 pub fn default_filter() -> AppFilter {
     AppFilter::new().with_facet(FacetKind::Status, ["visible"])
 }

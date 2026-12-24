@@ -37,6 +37,7 @@ impl SortKey {
     ];
 
     /// Stable, lowercase identifier used in flags and serialized output.
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Name => "name",
@@ -51,6 +52,7 @@ impl SortKey {
     }
 
     /// Human-readable label for menus and CLI help.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::Name => "Name",
@@ -86,6 +88,7 @@ pub struct AppSort {
 }
 
 impl AppSort {
+    #[must_use]
     pub fn new(key: SortKey, descending: bool) -> Self {
         Self { key, descending }
     }

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -99,8 +99,7 @@ fn print_list(overrides: &[AppOverride]) -> ExitCode {
         let shadows = entry
             .shadows
             .as_deref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| "-".to_string());
+            .map_or_else(|| "-".to_string(), |path| path.display().to_string());
 
         println!(
             "  {}  {:<kind_width$}  {:<mode_width$}  {}  {}",
@@ -146,7 +145,7 @@ fn print_removal(entry: &AppOverride, removal: &OverrideRemoval) {
     }
 }
 
-fn run_remove(remove: Remove) -> ExitCode {
+fn run_remove(remove: &Remove) -> ExitCode {
     let overrides = list_overrides();
 
     if remove.all {
@@ -252,7 +251,7 @@ impl Overrides {
     pub fn run(self) -> ExitCode {
         match self.command {
             OverridesCommand::List => print_list(&list_overrides()),
-            OverridesCommand::Remove(remove) => run_remove(remove),
+            OverridesCommand::Remove(remove) => run_remove(&remove),
         }
     }
 }

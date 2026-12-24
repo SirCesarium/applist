@@ -5,9 +5,9 @@ use applist_core::desktop::{
     DesktopEntry, applications, applications_in_dir, current_desktops, filter_apps_with_sizes,
 };
 use clap::Args;
-use serde_json::to_string_pretty;
 
 use super::filter::{FilterArgs, print_facets};
+use super::print_json;
 use crate::pretty::print_apps;
 
 #[derive(Args)]
@@ -40,14 +40,17 @@ impl List {
         let show_facets = self.filter.wants_facets();
 
         if self.json {
-            let output = if show_facets {
-                to_string_pretty(&result)
+            let printed = if show_facets {
+                print_json(&result, "applications")
             } else {
-                to_string_pretty(&result.apps)
-            }
-            .expect("serialize applications");
-            println!("{output}");
-            return ExitCode::SUCCESS;
+                print_json(&result.apps, "applications")
+            };
+
+            return if printed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
         }
 
         if self.quiet {

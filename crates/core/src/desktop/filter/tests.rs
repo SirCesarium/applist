@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,7 +108,7 @@ fn empty_filter_returns_all_apps_and_facet_counts() {
         .collect();
     assert_eq!(statuses, ["visible", "hidden"]);
     assert_eq!(facet(&result, FacetKind::Source)[0].label, "APT");
-    assert!(facet(&result, FacetKind::Source)[0].value == "apt");
+    assert_eq!(facet(&result, FacetKind::Source)[0].value, "apt");
 }
 
 #[test]
@@ -397,7 +399,7 @@ fn select_replaces_clears_and_deduplicates_values() {
     assert!(!filter.is_empty());
 
     filter.clear(FacetKind::Kind);
-    assert!(filter.selections(FacetKind::Kind).is_empty());
+    assert_eq!(filter.selections(FacetKind::Kind).len(), 0);
     assert!(filter.is_empty());
 }
 

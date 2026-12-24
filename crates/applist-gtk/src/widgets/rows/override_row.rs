@@ -35,8 +35,7 @@ pub fn override_row(ui: &Ui, entry: &AppOverride) -> Widget {
 
     let name = app
         .as_ref()
-        .map(app_display_name)
-        .unwrap_or_else(|| entry.id.clone());
+        .map_or_else(|| entry.id.clone(), app_display_name);
     text.append(&label(&name, &["title-4"]));
     text.append(&label(
         &entry.path.display().to_string(),

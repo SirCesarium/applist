@@ -6,7 +6,7 @@ use super::super::diagnose::Health;
 use super::super::entry::DesktopEntry;
 use super::super::kind::kind_label;
 use super::super::process::executable_exists;
-use super::super::source::{PackageManager, Source};
+use super::super::source::Source;
 use super::{AppFilter, MenuStatus};
 
 /// Dimensions available for faceted filtering.
@@ -27,7 +27,7 @@ pub enum FacetKind {
 }
 
 impl FacetKind {
-    /// Every facet in the order returned by [`filter_apps`].
+    /// Every facet in the order returned by [`super::filter_apps`].
     pub const ALL: [Self; 11] = [
         Self::Source,
         Self::Kind,
@@ -43,6 +43,7 @@ impl FacetKind {
     ];
 
     /// Human-readable facet title.
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::Source => "Source",
@@ -94,6 +95,8 @@ impl TryExecState {
     }
 }
 
+// Each field mirrors an independent visibility rule from the desktop entry spec.
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct EntryFacets {
     pub(super) source: String,
     pub(super) kind: String,
@@ -177,10 +180,6 @@ fn unified_type(source: Source, kind: &str) -> String {
     match kind.as_str() {
         "appimage" | "wine" | "flatpak" | "snap" | "nix" => kind,
         _ => match source {
-            Source::Package(PackageManager::Flatpak)
-            | Source::Package(PackageManager::Snap)
-            | Source::Package(PackageManager::Nix)
-            | Source::Local => source.as_str().to_string(),
             Source::Unknown => {
                 if kind.is_empty() {
                     "unknown".to_string()
@@ -188,7 +187,7 @@ fn unified_type(source: Source, kind: &str) -> String {
                     kind
                 }
             }
-            Source::Package(_) | Source::System => source.as_str().to_string(),
+            _ => source.as_str().to_string(),
         },
     }
 }
@@ -248,11 +247,8 @@ pub(super) fn is_selected_value(selection: &[String], value: &str) -> bool {
         .any(|wanted| wanted.trim().eq_ignore_ascii_case(value))
 }
 
-/// Precomputed facet data for a slice of applications and desktops.
-///
-/// Building the index is the only step that inspects menu rules, executables and
-/// precomputed health. Repeated filtering and facet counting then stay in memory.
-
+/// The index inspects menu rules, executables and precomputed health once.
+/// Repeated filtering and facet counting then stay in memory.
 pub(super) fn build_facet(kind: FacetKind, entries: &[&EntryFacets], filter: &AppFilter) -> Facet {
     let selection = filter.selections(kind);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();

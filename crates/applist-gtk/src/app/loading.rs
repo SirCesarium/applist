@@ -6,15 +6,19 @@ use std::thread::spawn;
 use adw::prelude::*;
 use applist_core::desktop::{AppSizes, DesktopEntry};
 use applist_shell::tasks::{self, IconPrewarmer};
+use gtk::gdk::{Display, Monitor};
 
 use crate::app::{DetailsReady, Loaded, Ui, current_query, refresh_view_data, request_view};
-use crate::features::applications::show_loading as show_applications_loading;
+use crate::features::applications::{
+    refresh_applications, show_loading as show_applications_loading,
+};
 use crate::features::details::refresh_open_details;
 use crate::features::doctor::{refresh_doctor, show_loading as show_doctor_loading};
 use crate::features::filters::refresh_panels;
 use crate::features::overrides::{refresh_overrides, show_loading as show_overrides_loading};
 use crate::features::overview::{refresh_overview, refresh_overview_diagnostics};
-use crate::features::search::show_loading as show_search_loading;
+use crate::features::preferences::sync_if_built;
+use crate::features::search::{refresh_search_if_visible, show_loading as show_search_loading};
 use crate::trace;
 use crate::widgets::{
     clear_box, clear_grid, predecode_icons, skeleton_overview_card, skeleton_problem_row,
@@ -45,13 +49,7 @@ pub fn show_loading_skeleton(ui: &Ui) {
         clear_grid(&grid);
 
         for index in 0..12 {
-            grid.attach(
-                &skeleton_overview_card(),
-                (index % 3) as i32,
-                (index / 3) as i32,
-                1,
-                1,
-            );
+            grid.attach(&skeleton_overview_card(), index % 3, index / 3, 1, 1);
         }
     }
 
@@ -70,23 +68,22 @@ pub fn spawn_load(ui: &Ui) {
     let query = current_query(ui);
     let job = tasks::begin_load(&mut ui.state.borrow_mut(), query);
     let tx = ui.tx.clone();
-    let prewarm_icons: IconPrewarmer = Arc::new(|paths, size| predecode_icons(paths, size));
+    let prewarm_icons: IconPrewarmer = Arc::new(predecode_icons);
 
     trace::mark("load: start");
     tasks::spawn_load(tx, job, prewarm_icons);
 }
 
 fn resolve_gtk_icons(apps: &[DesktopEntry], icons: &mut HashMap<String, PathBuf>) {
-    let Some(display) = gtk::gdk::Display::default() else {
+    let Some(display) = Display::default() else {
         return;
     };
     let theme = gtk::IconTheme::for_display(&display);
     let scale = display
         .monitors()
         .item(0)
-        .and_then(|monitor| monitor.downcast::<gtk::gdk::Monitor>().ok())
-        .map(|monitor| monitor.scale_factor())
-        .unwrap_or(1);
+        .and_then(|monitor| monitor.downcast::<Monitor>().ok())
+        .map_or(1, |monitor| monitor.scale_factor());
     let mut resolved: HashMap<String, Option<PathBuf>> = HashMap::new();
 
     for app in apps {
@@ -156,10 +153,10 @@ pub fn apply_loaded(ui: &Ui, load_id: u64, mut loaded: Loaded) {
     }
 
     refresh_overview(ui);
-    crate::features::applications::refresh_applications(ui);
+    refresh_applications(ui);
     refresh_panels(ui);
-    crate::features::preferences::sync_if_built(ui);
-    crate::features::search::refresh_search_if_visible(ui);
+    sync_if_built(ui);
+    refresh_search_if_visible(ui);
     refresh_doctor(ui);
     refresh_open_details(ui);
     trace::mark("ui: fast view rendered");

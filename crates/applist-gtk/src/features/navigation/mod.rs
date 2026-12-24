@@ -12,7 +12,7 @@ use crate::app::{
 use crate::features::actions::toast;
 use crate::features::doctor::show_doctor;
 use crate::features::filters::close_filter_panels;
-use crate::features::preferences::open_preferences;
+use crate::features::preferences::{open_preferences, sync_if_built};
 use crate::features::search::refresh_search;
 
 pub(crate) fn connect_header(
@@ -79,7 +79,7 @@ fn open_applications(ui: &Ui, filter: AppFilter) {
     commands::apply_quick_filter(&mut ui.state.borrow_mut(), filter);
 
     save_preferences(ui);
-    crate::features::preferences::sync_if_built(ui);
+    sync_if_built(ui);
     request_view(ui);
 
     if let Some(tabs) = ui.tabs.upgrade() {

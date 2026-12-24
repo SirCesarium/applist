@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -26,6 +27,7 @@ pub struct UninstallPlan {
 
 impl UninstallPlan {
     /// Shell-quoted command without privilege escalation, for previews.
+    #[must_use]
     pub fn command_line(&self) -> String {
         super::super::process::command_line(Path::new(&self.program), &self.args)
     }
@@ -183,7 +185,7 @@ fn nix_uninstall(entry: &DesktopEntry) -> Result<NixCommand, UninstallError> {
         });
     }
 
-    let canonical = std::fs::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone());
+    let canonical = fs::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone());
     let store_root = parse_nix_store_root(&canonical).ok_or(UninstallError::NixNotStore)?;
 
     let output = command_output("nix-env", &["-q", "--out-path"]);
@@ -386,6 +388,11 @@ impl PackageManager {
 }
 
 /// Builds the uninstall command for an entry without executing it.
+///
+/// # Errors
+///
+/// Returns an error when the source does not support uninstalling, the package
+/// manager cannot be resolved, or the entry's local directory is unavailable.
 pub fn plan_uninstall(
     entry: &DesktopEntry,
     apps: &[DesktopEntry],
@@ -411,6 +418,8 @@ pub fn plan_uninstall(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
     use std::env;
     use std::fs;
     use std::path::PathBuf;

@@ -20,7 +20,9 @@ const ICON_RESOURCE_PATH: &str = "/io/github/sircesarium/Applist/icons";
 
 fn main() {
     trace::start();
-    gio::resources_register_include!("applist.gresource").expect("register app resources");
+    if let Err(error) = gio::resources_register_include!("applist.gresource") {
+        panic!("register app resources: {error}");
+    }
 
     let app = Application::builder().application_id(APP_ID).build();
 

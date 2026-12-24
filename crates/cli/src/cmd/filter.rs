@@ -28,7 +28,7 @@ pub struct FilterArgs {
     )]
     status: Vec<String>,
 
-    /// Filter by the raw NoDisplay field
+    /// Filter by the raw `NoDisplay` field
     #[arg(
         long = "no-display",
         value_delimiter = ',',
@@ -46,7 +46,7 @@ pub struct FilterArgs {
     )]
     hidden: Vec<String>,
 
-    /// Filter by whether OnlyShowIn rules are defined
+    /// Filter by whether `OnlyShowIn` rules are defined
     #[arg(
         long = "only-show-in",
         value_delimiter = ',',
@@ -55,7 +55,7 @@ pub struct FilterArgs {
     )]
     only_show_in: Vec<String>,
 
-    /// Filter by whether NotShowIn rules are defined
+    /// Filter by whether `NotShowIn` rules are defined
     #[arg(
         long = "not-show-in",
         value_delimiter = ',',
@@ -64,7 +64,7 @@ pub struct FilterArgs {
     )]
     not_show_in: Vec<String>,
 
-    /// Filter by TryExec resolvability
+    /// Filter by `TryExec` resolvability
     #[arg(
         long = "try-exec",
         value_delimiter = ',',
