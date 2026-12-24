@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use applist_core::desktop::{DesktopEntry, DoctorReport, IssueSeverity};
+use applist_core::desktop::{DesktopEntry, DoctorReport, IssueSeverity, format_size};
 use gtk::glib::WeakRef;
 use gtk::{Box, Builder, Button, Grid, Image, Label};
 
@@ -23,6 +23,8 @@ pub struct OverviewUi {
     pub stat_hidden: WeakRef<Label>,
     pub stat_hidden_label: WeakRef<Label>,
     pub stat_hidden_button: WeakRef<Button>,
+    pub stat_size: WeakRef<Label>,
+    pub stat_size_label: WeakRef<Label>,
     pub stat_issues: WeakRef<Label>,
     pub stat_issues_label: WeakRef<Label>,
     pub problems_box: WeakRef<Box>,
@@ -40,6 +42,8 @@ impl OverviewUi {
         let stat_hidden: Label = template_object(builder, "stat_hidden");
         let stat_hidden_label: Label = template_object(builder, "stat_hidden_label");
         let stat_hidden_button: Button = template_object(builder, "stat_hidden_button");
+        let stat_size: Label = template_object(builder, "stat_size");
+        let stat_size_label: Label = template_object(builder, "stat_size_label");
         let stat_issues: Label = template_object(builder, "stat_issues");
         let stat_issues_label: Label = template_object(builder, "stat_issues_label");
         let problems_box: Box = template_object(builder, "problems_box");
@@ -56,6 +60,8 @@ impl OverviewUi {
             stat_hidden: stat_hidden.downgrade(),
             stat_hidden_label: stat_hidden_label.downgrade(),
             stat_hidden_button: stat_hidden_button.downgrade(),
+            stat_size: stat_size.downgrade(),
+            stat_size_label: stat_size_label.downgrade(),
             stat_issues: stat_issues.downgrade(),
             stat_issues_label: stat_issues_label.downgrade(),
             problems_box: problems_box.downgrade(),
@@ -67,7 +73,7 @@ impl OverviewUi {
 }
 
 pub fn refresh_overview(ui: &Ui) {
-    let (apps_len, hidden, problems, apps, visible_indices, report, diagnostics_ready) = {
+    let (apps_len, hidden, problems, apps, visible_indices, report, diagnostics_ready, total_size) = {
         let state = ui.state.borrow();
 
         if !state.loaded {
@@ -77,6 +83,10 @@ pub fn refresh_overview(ui: &Ui) {
         let Some(view) = state.view.as_ref() else {
             return;
         };
+
+        let total_size = state
+            .sizes_loaded
+            .then(|| state.sizes.values().copied().sum::<u64>());
 
         (
             state.apps.len(),
@@ -86,17 +96,25 @@ pub fn refresh_overview(ui: &Ui) {
             view.overview_indices.clone(),
             state.report.clone(),
             state.diagnostics_ready,
+            total_size,
         )
     };
 
-    update_stats(ui, apps_len, hidden, problems, diagnostics_ready);
+    update_stats(
+        ui,
+        apps_len,
+        hidden,
+        problems,
+        diagnostics_ready,
+        total_size,
+    );
     refresh_cards(ui, &apps, &visible_indices);
     refresh_problems(ui, report.as_deref(), diagnostics_ready);
 }
 
 /// Updates only the diagnostics-driven overview sections.
 pub fn refresh_overview_diagnostics(ui: &Ui) {
-    let (apps_len, hidden, problems, report, diagnostics_ready) = {
+    let (apps_len, hidden, problems, report, diagnostics_ready, total_size) = {
         let state = ui.state.borrow();
 
         if !state.loaded {
@@ -107,20 +125,39 @@ pub fn refresh_overview_diagnostics(ui: &Ui) {
             return;
         };
 
+        let total_size = state
+            .sizes_loaded
+            .then(|| state.sizes.values().copied().sum::<u64>());
+
         (
             state.apps.len(),
             view.overview_hidden,
             view.problem_count,
             state.report.clone(),
             state.diagnostics_ready,
+            total_size,
         )
     };
 
-    update_stats(ui, apps_len, hidden, problems, diagnostics_ready);
+    update_stats(
+        ui,
+        apps_len,
+        hidden,
+        problems,
+        diagnostics_ready,
+        total_size,
+    );
     refresh_problems(ui, report.as_deref(), diagnostics_ready);
 }
 
-fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize, diagnostics_ready: bool) {
+fn update_stats(
+    ui: &Ui,
+    apps_len: usize,
+    hidden: usize,
+    problems: usize,
+    diagnostics_ready: bool,
+    total_size: Option<u64>,
+) {
     let show_problems = ui.state.borrow().show_problems;
 
     if let Some(label) = ui.overview.stat_installed.upgrade() {
@@ -137,6 +174,16 @@ fn update_stats(ui: &Ui, apps_len: usize, hidden: usize, problems: usize, diagno
 
     if let Some(label) = ui.overview.stat_hidden_label.upgrade() {
         label.set_visible(true);
+    }
+
+    if let Some(label) = ui.overview.stat_size.upgrade() {
+        let text =
+            total_size.map_or_else(|| "—".to_string(), |size| format!("~{}", format_size(size)));
+        label.set_label(&text);
+    }
+
+    if let Some(label) = ui.overview.stat_size_label.upgrade() {
+        label.set_visible(total_size.is_some());
     }
 
     if !diagnostics_ready {

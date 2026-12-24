@@ -35,9 +35,12 @@ Gtk.ScrolledWindow overview_root {
         }
       }
 
-      Gtk.Box stats_row {
-        spacing: 18;
-        homogeneous: true;
+      Adw.WrapBox stats_row {
+        child-spacing: 18;
+        line-spacing: 18;
+        line-homogeneous: true;
+        justify: fill;
+        justify-last-line: true;
 
         Gtk.Button stat_installed_button {
           css-classes: ["card", "stat-card", "stat-button"];
@@ -113,6 +116,40 @@ Gtk.ScrolledWindow overview_root {
               }
             }
           };
+        }
+
+        Gtk.Box stat_size_card {
+          css-classes: ["card", "stat-card"];
+          spacing: 14;
+          tooltip-text: _("Approximate sum of known installed sizes, excluding dependencies and configuration");
+
+          Gtk.Image {
+            icon-name: "drive-harddisk-symbolic";
+            pixel-size: 32;
+            css-classes: ["dim-label"];
+            valign: center;
+          }
+
+          Gtk.Box {
+            spacing: 8;
+            hexpand: true;
+            valign: center;
+
+            Gtk.Label stat_size {
+              label: "—";
+              xalign: 0;
+              css-classes: ["title-1"];
+            }
+
+            Gtk.Label stat_size_label {
+              label: _("Installed");
+              visible: false;
+              xalign: 0;
+              valign: center;
+              ellipsize: end;
+              css-classes: ["title-1"];
+            }
+          }
         }
 
         Gtk.Button stat_issues_card {
