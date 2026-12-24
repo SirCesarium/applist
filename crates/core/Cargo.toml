@@ -2,6 +2,7 @@
 name = "applist-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 freedesktop-desktop-entry.workspace = true
@@ -15,3 +16,6 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 xdg.workspace = true
+
+[lints]
+workspace = true
