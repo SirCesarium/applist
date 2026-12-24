@@ -73,7 +73,7 @@ jobs:
           tar -C staging -czf "dist/${name}.tar.gz" "${name}"
           cargo deb --no-build -p applist-gtk
           cp target/debian/*.deb dist/
-          cargo generate-rpm -p applist-gtk
+          cargo generate-rpm -p crates/applist-gtk
           cp target/generate-rpm/*.rpm dist/
         env:
           TARGET: ${{ matrix.target }}
