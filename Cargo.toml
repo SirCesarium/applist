@@ -3,7 +3,6 @@ members = [
     "crates/cli",
     "crates/core",
     "crates/applist-gtk",
-    "crates/applist-qt",
     "crates/applist-shell",
 ]
 resolver = "3"
@@ -40,9 +39,6 @@ applist-core = { path = "crates/core" }
 
 # applist-gtk + applist-shell
 applist-shell = { path = "crates/applist-shell" }
-
-# applist-qt
-cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }
 
 # applist-gtk
 async-channel = "2"
