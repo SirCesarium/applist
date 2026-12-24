@@ -99,10 +99,10 @@ identified.
 | `zypper` | `zypper --non-interactive remove <package>` | Yes | Package lookup and size use `rpm` |
 | `apk` | `apk del <package>` | Yes | Ownership query; strips the package revision |
 | `xbps` | `xbps-remove -y <package>` | Yes | Ownership query needs `xbps-query`; strips version and revision |
-| `portage` | `emerge --unmerge <category>/<name>` | Yes | Package lookup needs `qfile` or `equery`; strips the version |
+| `portage` | `emerge --unmerge <category>/<name>` | Yes | Package lookup uses `qfile`, with `equery` only when `qfile` cannot be run; strips the version |
 | `flatpak` | `flatpak uninstall -y [--delete-data] <scope> <app-id>` | No | Scope is `--user` or `--system` from the entry path; `--keep-data` omits `--delete-data`; system installs may prompt through Flatpak itself |
-| `snap` | `snap remove <name>` | Yes | Package name comes from the desktop file stem before the first `_` |
-| `nix` | `nix-env --uninstall <name>` or `nix profile remove <name>` | No | Entry must resolve to a `/nix/store` path in the current `nix-env` or `nix profile`; NixOS and home-manager profiles are rejected |
+| `snap` | `snap remove <name>` | Yes | Package name comes from `X-SnapInstanceName` in `[Desktop Entry]` |
+| `nix` | `nix-env --profile <profile> --uninstall <name>` or `nix profile remove --profile <profile> <element>` | No | Entry must resolve to a `/nix/store` path in the selected Nix profile; NixOS, default, and home-manager profiles are rejected |
 
 Entries whose source falls back to `system` or `unknown` are not uninstalled
 automatically. For user-local `.desktop` entries, applist deletes the `.desktop`
@@ -135,7 +135,7 @@ not included.
 | `apt` | `dpkg-query` `Installed-Size` field |
 | `pacman` | `pacman -Qi` `Installed Size` field |
 | `dnf`, `zypper` | `rpm` `%{SIZE}` field |
-| `flatpak` | `flatpak list --app --columns=application,size` |
+| `flatpak` | `flatpak list --app --columns=application,size`; `flatpak info --show-size` for details |
 | `apk` | `apk info -a` installed size |
 | `xbps` | `xbps-query -p installed_size` |
 | `portage` | `SIZE` file under `/var/db/pkg` |

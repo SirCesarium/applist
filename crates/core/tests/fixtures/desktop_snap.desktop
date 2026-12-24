@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Steam Beta
+X-SnapInstanceName=steam_beta
+X-SnapAppName=steam
+Exec=/snap/bin/steam_beta
+Type=Application
+
+[Desktop Action extra]
+Name=Extra
+X-SnapInstanceName=not-this-one

@@ -23,12 +23,20 @@ pub use plan::{UninstallPlan, plan_uninstall};
 pub enum UninstallError {
     #[error("could not determine the owning package for {id} ({source_name})")]
     MissingPackage { id: String, source_name: String },
+    #[error("refusing to use invalid package name '{package}' for {id} ({source_name})")]
+    InvalidPackage {
+        id: String,
+        source_name: String,
+        package: String,
+    },
     #[error("uninstalling from source '{0}' is not supported automatically")]
     UnsupportedSource(String),
     #[error("cannot determine the user applications directory")]
     LocalAppsDir,
     #[error("local entry {id} is outside the user applications directory: {}", path.display())]
     LocalOutsideAppsDir { id: String, path: PathBuf },
+    #[error("refusing to remove local entry {id} with unsafe path: {}", path.display())]
+    InvalidLocalPath { id: String, path: PathBuf },
     #[error("nix entry is not backed by a /nix/store path; remove it via NixOS or home-manager")]
     NixNotStore,
     #[error(

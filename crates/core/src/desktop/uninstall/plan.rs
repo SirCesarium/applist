@@ -1,12 +1,15 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::str;
 
 use serde::Deserialize;
 
 use super::super::discovery::home_dir;
 use super::super::entry::DesktopEntry;
 use super::super::kind::exec_program;
+use super::super::package::valid_package_name;
 use super::super::process::command_output;
 use super::super::source::{PackageManager, Source, flatpak_scope};
 use super::super::visibility::{is_local_entry, local_apps_dir};
@@ -75,13 +78,13 @@ fn parse_nix_store_root(path: &Path) -> Option<PathBuf> {
 
 #[derive(Debug, Deserialize)]
 struct NixProfileList {
-    #[serde(default)]
-    elements: HashMap<String, NixProfileElement>,
+    version: u32,
+    elements: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
 struct NixProfileElement {
-    #[serde(default, rename = "storePaths")]
+    #[serde(rename = "storePaths")]
     store_paths: Vec<String>,
 }
 
@@ -93,55 +96,133 @@ struct NixCommand {
     needs_root: bool,
 }
 
-fn parse_nix_env_output(output: &str, store_root: &Path) -> Option<NixCommand> {
-    for line in output.lines() {
-        let mut tokens = line.split_whitespace();
-        let Some(name) = tokens.next() else {
-            continue;
-        };
+fn valid_profile_path(profile: &Path) -> Option<&str> {
+    let profile = profile.to_str()?;
 
-        if tokens.any(|token| Path::new(token) == store_root) {
-            return Some(NixCommand {
-                program: "nix-env",
-                package: name.to_string(),
-                args: vec!["--uninstall".to_string(), name.to_string()],
-                needs_root: false,
-            });
+    (profile.starts_with('/') && !profile.chars().any(char::is_control)).then_some(profile)
+}
+
+fn nix_profile_remove_args(profile: &str, target: &str) -> Vec<String> {
+    vec![
+        "--extra-experimental-features".to_string(),
+        "nix-command flakes".to_string(),
+        "profile".to_string(),
+        "remove".to_string(),
+        "--profile".to_string(),
+        profile.to_string(),
+        target.to_string(),
+    ]
+}
+
+fn parse_nix_env_output(output: &str, profile: &str, store_root: &Path) -> Option<NixCommand> {
+    let mut matches = Vec::new();
+
+    for line in output.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+
+        let mut tokens = line.split_whitespace();
+        let name = tokens.next()?;
+        let path = tokens.next()?;
+
+        if tokens.next().is_some() || !valid_package_name(PackageManager::Nix, name) {
+            return None;
+        }
+
+        if Path::new(path) == store_root {
+            matches.push(name.to_string());
         }
     }
 
-    None
+    if matches.len() != 1 {
+        return None;
+    }
+
+    let package = matches.pop()?;
+
+    Some(NixCommand {
+        program: "nix-env",
+        package: package.clone(),
+        args: vec![
+            "--profile".to_string(),
+            profile.to_string(),
+            "--uninstall".to_string(),
+            package,
+        ],
+        needs_root: false,
+    })
 }
 
-fn parse_nix_profile(output: &[u8], store_root: &Path) -> Option<NixCommand> {
+fn parse_nix_profile(output: &[u8], profile: &str, store_root: &Path) -> Option<NixCommand> {
     let list: NixProfileList = serde_json::from_slice(output).ok()?;
 
-    for (name, element) in list.elements {
-        let belongs = element
-            .store_paths
-            .iter()
-            .any(|path| Path::new(path) == store_root);
+    match list.version {
+        2 => {
+            let elements: Vec<NixProfileElement> = serde_json::from_value(list.elements).ok()?;
+            let mut matches = Vec::new();
 
-        if belongs {
-            return Some(NixCommand {
+            for (index, element) in elements.iter().enumerate() {
+                if element
+                    .store_paths
+                    .iter()
+                    .any(|path| Path::new(path) == store_root)
+                {
+                    matches.push(index);
+                }
+            }
+
+            if matches.len() != 1 {
+                return None;
+            }
+
+            let package = matches[0].to_string();
+
+            Some(NixCommand {
                 program: "nix",
-                package: name.clone(),
-                args: vec![
-                    "--extra-experimental-features".to_string(),
-                    "nix-command flakes".to_string(),
-                    "profile".to_string(),
-                    "remove".to_string(),
-                    name,
-                ],
+                package: package.clone(),
+                args: nix_profile_remove_args(profile, &package),
                 needs_root: false,
-            });
+            })
         }
-    }
+        3 => {
+            let elements: HashMap<String, NixProfileElement> =
+                serde_json::from_value(list.elements).ok()?;
+            let mut matches = Vec::new();
 
-    None
+            for (name, element) in elements {
+                if element
+                    .store_paths
+                    .iter()
+                    .any(|path| Path::new(path) == store_root)
+                {
+                    if !valid_package_name(PackageManager::Nix, &name) {
+                        return None;
+                    }
+
+                    matches.push(name);
+                }
+            }
+
+            if matches.len() != 1 {
+                return None;
+            }
+
+            let package = matches.pop()?;
+
+            Some(NixCommand {
+                program: "nix",
+                package: package.clone(),
+                args: nix_profile_remove_args(profile, &package),
+                needs_root: false,
+            })
+        }
+        _ => None,
+    }
 }
 
-fn nix_profile_uninstall(store_root: &Path) -> Option<NixCommand> {
+fn nix_profile_uninstall(profile: &Path, store_root: &Path) -> Option<NixCommand> {
+    let profile = valid_profile_path(profile)?;
     let output = command_output(
         "nix",
         &[
@@ -150,6 +231,8 @@ fn nix_profile_uninstall(store_root: &Path) -> Option<NixCommand> {
             "profile",
             "list",
             "--json",
+            "--profile",
+            profile,
         ],
     )
     .ok()?;
@@ -158,7 +241,7 @@ fn nix_profile_uninstall(store_root: &Path) -> Option<NixCommand> {
         return None;
     }
 
-    parse_nix_profile(&output.stdout, store_root)
+    parse_nix_profile(&output.stdout, profile, store_root)
 }
 
 fn path_within_home(path: &Path, home: &Path) -> bool {
@@ -176,10 +259,99 @@ fn is_system_nix_profile(path: &Path) -> bool {
     path.starts_with("/run/current-system")
         || path.starts_with("/etc/profiles/per-user")
         || path.starts_with("/nix/var/nix/profiles/system")
+        || path.starts_with("/nix/var/nix/profiles/default")
+}
+
+fn is_home_manager_path(path: &Path) -> bool {
+    let in_profiles = path.components().any(|component| {
+        matches!(
+            component.as_os_str().to_str(),
+            Some("profiles" | ".nix-profile")
+        )
+    });
+
+    in_profiles
+        && path
+            .components()
+            .any(|component| component.as_os_str() == OsStr::new("home-manager"))
+}
+
+fn is_declarative_nix_profile(path: &Path) -> bool {
+    if is_system_nix_profile(path) || is_home_manager_path(path) {
+        return true;
+    }
+
+    for ancestor in path.ancestors() {
+        let Ok(target) = fs::read_link(ancestor) else {
+            continue;
+        };
+
+        if is_system_nix_profile(&target) || is_home_manager_target(&target) {
+            return true;
+        }
+
+        if !target.is_absolute()
+            && let Some(parent) = ancestor.parent()
+        {
+            let resolved = parent.join(&target);
+
+            if is_system_nix_profile(&resolved) || is_home_manager_target(&resolved) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+fn is_home_manager_target(target: &Path) -> bool {
+    target.file_name() == Some(OsStr::new("home-manager"))
+}
+
+fn prefix_through_component(path: &Path, index: usize) -> PathBuf {
+    let mut prefix = PathBuf::new();
+
+    for component in path.components().take(index + 1) {
+        prefix.push(component.as_os_str());
+    }
+
+    prefix
+}
+
+fn nix_profile_for_path(path: &Path) -> Option<PathBuf> {
+    let components: Vec<Component<'_>> = path.components().collect();
+
+    if let Some(index) = components
+        .iter()
+        .position(|component| component.as_os_str() == OsStr::new(".nix-profile"))
+    {
+        return Some(prefix_through_component(path, index));
+    }
+
+    if let Some(index) = components
+        .iter()
+        .position(|component| component.as_os_str() == OsStr::new("profiles"))
+    {
+        let next = index + 1;
+
+        if components
+            .get(next)
+            .is_some_and(|component| component.as_os_str() == OsStr::new("per-user"))
+        {
+            let profile = next + 2;
+            if components.get(profile).is_some() {
+                return Some(prefix_through_component(path, profile));
+            }
+        } else if components.get(next).is_some() {
+            return Some(prefix_through_component(path, next));
+        }
+    }
+
+    home_dir().map(|home| home.join(".nix-profile"))
 }
 
 fn nix_uninstall(entry: &DesktopEntry) -> Result<NixCommand, UninstallError> {
-    if is_system_nix_profile(&entry.path) {
+    if is_declarative_nix_profile(&entry.path) {
         return Err(UninstallError::NixSystemProfile {
             id: entry.id.clone(),
         });
@@ -187,20 +359,20 @@ fn nix_uninstall(entry: &DesktopEntry) -> Result<NixCommand, UninstallError> {
 
     let canonical = fs::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone());
     let store_root = parse_nix_store_root(&canonical).ok_or(UninstallError::NixNotStore)?;
+    let profile = nix_profile_for_path(&entry.path).ok_or(UninstallError::NixNotInProfile)?;
+    let profile_text = valid_profile_path(&profile).ok_or(UninstallError::NixNotInProfile)?;
 
-    let output = command_output("nix-env", &["-q", "--out-path"]);
+    let output = command_output("nix-env", &["--profile", profile_text, "-q", "--out-path"]);
 
     if let Ok(output) = &output
         && output.status.success()
+        && let Ok(stdout) = str::from_utf8(&output.stdout)
+        && let Some(command) = parse_nix_env_output(stdout, profile_text, &store_root)
     {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-
-        if let Some(command) = parse_nix_env_output(&stdout, &store_root) {
-            return Ok(command);
-        }
+        return Ok(command);
     }
 
-    if let Some(command) = nix_profile_uninstall(&store_root) {
+    if let Some(command) = nix_profile_uninstall(&profile, &store_root) {
         return Ok(command);
     }
 
@@ -209,6 +381,13 @@ fn nix_uninstall(entry: &DesktopEntry) -> Result<NixCommand, UninstallError> {
         Ok(output) if !output.status.success() => Err(UninstallError::NixQuery),
         _ => Err(UninstallError::NixNotInProfile),
     }
+}
+
+fn valid_path_arg(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .to_str()
+            .is_some_and(|value| !value.chars().any(char::is_control))
 }
 
 fn local_uninstall(
@@ -223,6 +402,13 @@ fn local_uninstall(
         });
     }
 
+    if !valid_path_arg(&entry.path) {
+        return Err(UninstallError::InvalidLocalPath {
+            id: entry.id.clone(),
+            path: entry.path.clone(),
+        });
+    }
+
     let mut files = vec![entry.path.clone()];
 
     if entry.kind == "appimage"
@@ -230,7 +416,7 @@ fn local_uninstall(
     {
         let path = PathBuf::from(program);
 
-        if path.is_absolute()
+        if valid_path_arg(&path)
             && path != entry.path
             && path.is_file()
             && home.is_some_and(|root| path_within_home(&path, root))
@@ -281,6 +467,15 @@ impl PackageManager {
         }
 
         let package = package_of(entry)?;
+
+        if !valid_package_name(self, &package) {
+            return Err(UninstallError::InvalidPackage {
+                id: entry.id.clone(),
+                source_name: entry.source.as_str().to_string(),
+                package,
+            });
+        }
+
         let spec = self.uninstall_spec(&package, entry, keep_data);
         let affected = apps
             .iter()
@@ -603,45 +798,120 @@ mod tests {
     }
 
     #[test]
-    fn rejects_nix_entries_from_system_profiles() {
+    fn rejects_nix_entries_from_declarative_profiles() {
         for path in [
             "/run/current-system/sw/share/applications/demo.desktop",
             "/etc/profiles/per-user/user/share/applications/demo.desktop",
+            "/nix/var/nix/profiles/system/sw/share/applications/demo.desktop",
+            "/nix/var/nix/profiles/default/share/applications/demo.desktop",
+            "/nix/var/nix/profiles/per-user/user/home-manager/share/applications/demo.desktop",
+            "/home/user/.local/state/nix/profiles/home-manager/share/applications/demo.desktop",
         ] {
             let app = entry("demo", Source::Package(PackageManager::Nix), None, path);
             let error = plan_uninstall(&app, from_ref(&app), false).unwrap_err();
 
-            assert!(matches!(error, UninstallError::NixSystemProfile { .. }));
+            assert!(
+                matches!(error, UninstallError::NixSystemProfile { .. }),
+                "for path {path}"
+            );
         }
     }
 
     #[test]
-    fn parses_nix_profile_json() {
-        let json = br#"{
-            "version": 3,
-            "elements": {
-                "hello": {
-                    "active": true,
-                    "storePaths": ["/nix/store/aaa-hello-2.12"]
-                },
-                "other": {
-                    "storePaths": ["/nix/store/bbb-other-1.0"]
-                }
-            }
-        }"#;
-        let plan = super::parse_nix_profile(json, std::path::Path::new("/nix/store/bbb-other-1.0"));
+    fn rejects_local_entry_with_control_characters() {
+        let root =
+            env::temp_dir().join(format!("applist-uninstall-control-{}", std::process::id()));
+        let apps_dir = root.join(".local/share/applications");
+        let desktop = apps_dir.join("bad\nname.desktop");
+        let app = entry("bad", Source::Local, None, &desktop.to_string_lossy());
+        let error = super::local_uninstall(&app, &apps_dir, Some(&root)).unwrap_err();
+
+        assert!(matches!(error, UninstallError::InvalidLocalPath { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_home_manager_profile_symlink_target() {
+        use std::os::unix::fs::symlink;
+
+        let root = env::temp_dir().join(format!(
+            "applist-home-manager-profile-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let profile = root.join(".nix-profile");
+        symlink(root.join("profiles/home-manager"), &profile).unwrap();
+        let path = profile.join("share/applications/demo.desktop");
+        let app = entry(
+            "demo",
+            Source::Package(PackageManager::Nix),
+            None,
+            &path.to_string_lossy(),
+        );
+        let error = plan_uninstall(&app, from_ref(&app), false).unwrap_err();
+
+        assert!(matches!(error, UninstallError::NixSystemProfile { .. }));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_nix_profile_json_v3_fixture() {
+        let json = include_bytes!("../../../tests/fixtures/nix_profile_v3.json");
+        let profile = "/home/user/.nix-profile";
+        let plan = super::parse_nix_profile(
+            json,
+            profile,
+            std::path::Path::new("/nix/store/xrb636k3qhq1zp44466r4ira4hz8wirg-coreutils-full-9.12"),
+        );
 
         assert_eq!(
             plan,
             Some(super::NixCommand {
                 program: "nix",
-                package: "other".to_string(),
+                package: "coreutils-full".to_string(),
                 args: vec![
                     "--extra-experimental-features".to_string(),
                     "nix-command flakes".to_string(),
                     "profile".to_string(),
                     "remove".to_string(),
-                    "other".to_string(),
+                    "--profile".to_string(),
+                    profile.to_string(),
+                    "coreutils-full".to_string(),
+                ],
+                needs_root: false,
+            })
+        );
+        assert_eq!(
+            super::parse_nix_profile(json, profile, std::path::Path::new("/nix/store/missing")),
+            None
+        );
+    }
+
+    #[test]
+    fn parses_nix_profile_json_v2_fixture() {
+        let json = include_bytes!("../../../tests/fixtures/nix_profile_v2.json");
+        let profile = "/home/user/.nix-profile";
+        let plan = super::parse_nix_profile(
+            json,
+            profile,
+            std::path::Path::new("/nix/store/bbb-other-1.0"),
+        );
+
+        assert_eq!(
+            plan,
+            Some(super::NixCommand {
+                program: "nix",
+                package: "1".to_string(),
+                args: vec![
+                    "--extra-experimental-features".to_string(),
+                    "nix-command flakes".to_string(),
+                    "profile".to_string(),
+                    "remove".to_string(),
+                    "--profile".to_string(),
+                    profile.to_string(),
+                    "1".to_string(),
                 ],
                 needs_root: false,
             })
@@ -649,20 +919,77 @@ mod tests {
     }
 
     #[test]
+    fn rejects_malformed_or_ambiguous_nix_profiles() {
+        let profile = "/home/user/.nix-profile";
+        let store = std::path::Path::new("/nix/store/aaa-hello-2.12");
+
+        for json in [
+            br#"{"version": 1, "elements": {}}"#.as_slice(),
+            br#"{"elements": []}"#.as_slice(),
+            br#"{"version": 4, "elements": {}}"#.as_slice(),
+            br#"{"version": 3, "elements": []}"#.as_slice(),
+            br#"{"version": 2, "elements": {}}"#.as_slice(),
+            br#"{"version": 3, "elements": {"a": {"storePaths": ["/nix/store/aaa-hello-2.12"]}, "b": {"storePaths": ["/nix/store/aaa-hello-2.12"]}}}"#.as_slice(),
+            br#"{"version": 2, "elements": [{"storePaths": ["/nix/store/aaa-hello-2.12"]}, {"storePaths": ["/nix/store/aaa-hello-2.12"]}]}"#.as_slice(),
+            br#"{"version": 3, "elements": {"bad name": {"storePaths": ["/nix/store/aaa-hello-2.12"]}}}"#.as_slice(),
+        ] {
+            assert_eq!(super::parse_nix_profile(json, profile, store), None);
+        }
+    }
+
+    #[test]
     fn parses_nix_env_output() {
-        let output = "hello /nix/store/aaa-hello-2.12\nother /nix/store/bbb-other-1.0\n";
-        let plan =
-            super::parse_nix_env_output(output, std::path::Path::new("/nix/store/bbb-other-1.0"));
+        let output = include_str!("../../../tests/fixtures/nix_env.txt");
+        let profile = "/home/user/.nix-profile";
+        let plan = super::parse_nix_env_output(
+            output,
+            profile,
+            std::path::Path::new("/nix/store/xrb636k3qhq1zp44466r4ira4hz8wirg-coreutils-full-9.12"),
+        );
 
         assert_eq!(
             plan,
             Some(super::NixCommand {
                 program: "nix-env",
-                package: "other".to_string(),
-                args: vec!["--uninstall".to_string(), "other".to_string()],
+                package: "coreutils-full-9.12".to_string(),
+                args: vec![
+                    "--profile".to_string(),
+                    profile.to_string(),
+                    "--uninstall".to_string(),
+                    "coreutils-full-9.12".to_string(),
+                ],
                 needs_root: false,
             })
         );
+        assert_eq!(
+            super::parse_nix_env_output(
+                "other /nix/store/aaa\nother /nix/store/aaa\n",
+                profile,
+                std::path::Path::new("/nix/store/aaa")
+            ),
+            None
+        );
+        assert_eq!(
+            super::parse_nix_env_output(
+                "bad name /nix/store/aaa\n",
+                profile,
+                std::path::Path::new("/nix/store/aaa")
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_package_names_before_planning() {
+        let app = entry(
+            "demo",
+            Source::Package(PackageManager::Pacman),
+            Some("--dbpath=/tmp"),
+            "/usr/share/applications/demo.desktop",
+        );
+        let error = plan_uninstall(&app, from_ref(&app), false).unwrap_err();
+
+        assert!(matches!(error, UninstallError::InvalidPackage { .. }));
     }
 
     #[test]

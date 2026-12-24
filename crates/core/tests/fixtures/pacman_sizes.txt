@@ -1,0 +1,5 @@
+Name            : pacman
+Installed Size  : 5.04 MiB
+
+Name            : coreutils
+Installed Size  : 17.66 MiB

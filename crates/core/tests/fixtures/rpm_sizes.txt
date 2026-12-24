@@ -1,0 +1,2 @@
+coreutils	6168509
+bash	8865529

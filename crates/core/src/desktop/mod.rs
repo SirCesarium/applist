@@ -11,6 +11,7 @@ pub mod metadata;
 pub mod overrides;
 pub mod package;
 pub mod parser;
+mod portage;
 mod process;
 pub mod registry;
 pub mod size;

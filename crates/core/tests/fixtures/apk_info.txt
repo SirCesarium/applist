@@ -1,0 +1,18 @@
+busybox-1.37.0-r20 description:
+Size optimized toolbox of many common UNIX utilities
+
+busybox-1.37.0-r20 webpage:
+https://busybox.net/
+
+busybox-1.37.0-r20 installed size:
+798 KiB
+
+busybox-1.37.0-r20 depends on:
+so:libc.musl-x86_64.so.1
+
+busybox-1.37.0-r20 contains:
+bin/busybox
+etc/securetty
+
+busybox-1.37.0-r20 license:
+GPL-2.0-only

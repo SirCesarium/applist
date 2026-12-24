@@ -1,12 +1,15 @@
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::iter;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use super::entry::DesktopEntry;
-use super::metadata::{local_size, parse_size, portage_size};
-use super::process::command_stdout_any;
-use super::source::{PackageManager, Source};
+use super::metadata::{local_size, parse_size, parse_u64, portage_size};
+use super::package::valid_package_name;
+use super::process::{command_stdout, command_stdout_partial};
+use super::source::{PackageManager, Source, flatpak_scope};
 
 /// Installed sizes in bytes keyed by application ID.
 pub type AppSizes = HashMap<String, u64>;
@@ -56,11 +59,11 @@ fn app_sizes_at(apps: &[DesktopEntry], now: SystemTime) -> AppSizes {
         let packages = package_sizes_cached(manager, &manager_apps, now);
 
         for app in manager_apps {
-            let Some(name) = package_name(app) else {
+            let Some(key) = size_key(app) else {
                 continue;
             };
 
-            if let Some(&size) = packages.get(name) {
+            if let Some(&size) = packages.get(&key) {
                 sizes.insert(app.id.clone(), size);
             }
         }
@@ -76,7 +79,18 @@ fn package_name(app: &DesktopEntry) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-fn unique_packages<'a>(apps: &[&'a DesktopEntry]) -> Vec<(&'a str, &'a Path)> {
+fn size_key(app: &DesktopEntry) -> Option<String> {
+    let name = package_name(app)?;
+
+    match app.source {
+        Source::Package(PackageManager::Flatpak) => {
+            Some(format!("{}\t{name}", flatpak_scope(&app.path)))
+        }
+        _ => Some(name.to_string()),
+    }
+}
+
+fn unique_packages<'a>(apps: &[&'a DesktopEntry]) -> Vec<(String, &'a str, &'a Path)> {
     let mut seen = HashSet::new();
     let mut packages = Vec::new();
 
@@ -84,9 +98,12 @@ fn unique_packages<'a>(apps: &[&'a DesktopEntry]) -> Vec<(&'a str, &'a Path)> {
         let Some(name) = package_name(app) else {
             continue;
         };
+        let Some(key) = size_key(app) else {
+            continue;
+        };
 
-        if seen.insert(name) {
-            packages.push((name, app.path.as_path()));
+        if seen.insert(key.clone()) {
+            packages.push((key, name, app.path.as_path()));
         }
     }
 
@@ -117,7 +134,7 @@ where
     }
 
     let mut result = HashMap::new();
-    let mut missing: Vec<&str> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
 
     {
         let mut cache = size_cache().lock().unwrap_or_else(PoisonError::into_inner);
@@ -127,12 +144,12 @@ where
                 .is_ok_and(|age| age < SIZE_CACHE_TTL)
         });
 
-        for (name, _) in &packages {
-            match cache.get(&(manager, (*name).to_string())) {
+        for (key, _, _) in &packages {
+            match cache.get(&(manager, key.clone())) {
                 Some(cached) => {
-                    result.insert((*name).to_string(), cached.size);
+                    result.insert(key.clone(), cached.size);
                 }
-                None => missing.push(name),
+                None => missing.push(key.clone()),
             }
         }
     }
@@ -141,29 +158,32 @@ where
         return result;
     }
 
-    let missing_names: HashSet<&str> = missing.into_iter().collect();
+    let missing_keys: HashSet<String> = missing.into_iter().collect();
     let missing_apps: Vec<&DesktopEntry> = apps
         .iter()
         .copied()
-        .filter(|app| package_name(app).is_some_and(|name| missing_names.contains(name)))
+        .filter(|app| size_key(app).is_some_and(|key| missing_keys.contains(&key)))
         .collect();
     let queried = query(manager, &missing_apps);
     let mut cache = size_cache().lock().unwrap_or_else(PoisonError::into_inner);
 
-    for (name, size) in queried {
+    for (key, size) in queried {
         cache.insert(
-            (manager, name.clone()),
+            (manager, key.clone()),
             CachedPackageSize { size, checked: now },
         );
-        result.insert(name, size);
+        result.insert(key, size);
     }
 
     result
 }
 
 fn package_sizes(manager: PackageManager, apps: &[&DesktopEntry]) -> HashMap<String, u64> {
-    let packages = unique_packages(apps);
-    let names: Vec<&str> = packages.iter().map(|(name, _)| *name).collect();
+    let packages: Vec<_> = unique_packages(apps)
+        .into_iter()
+        .filter(|(_, name, _)| valid_package_name(manager, name))
+        .collect();
+    let names: Vec<&str> = packages.iter().map(|(_, name, _)| *name).collect();
 
     match manager {
         PackageManager::Pacman => chunked_sizes("pacman", &names, pacman_args, parse_pacman_sizes),
@@ -171,25 +191,50 @@ fn package_sizes(manager: PackageManager, apps: &[&DesktopEntry]) -> HashMap<Str
         PackageManager::Dnf | PackageManager::Zypper => {
             chunked_sizes("rpm", &names, rpm_args, parse_rpm_sizes)
         }
-        PackageManager::Flatpak => {
-            command_stdout_any("flatpak", &["list", "--app", "--columns=application,size"])
-                .map_or_default(|output| parse_flatpak_sizes(&output))
-        }
+        PackageManager::Flatpak => flatpak_sizes(&packages),
         PackageManager::Portage => packages
             .iter()
-            .filter_map(|(name, _)| portage_size(name).map(|size| (name.to_string(), size)))
+            .filter_map(|(key, name, _)| portage_size(name).map(|size| (key.clone(), size)))
             .collect(),
         PackageManager::Apk | PackageManager::Xbps => packages
             .iter()
-            .filter_map(|(name, path)| {
+            .filter_map(|(key, name, path)| {
                 manager
                     .describe(name, path)
                     .size_bytes
-                    .map(|size| (name.to_string(), size))
+                    .map(|size| (key.clone(), size))
             })
             .collect(),
         PackageManager::Snap | PackageManager::Nix => HashMap::new(),
     }
+}
+
+fn flatpak_sizes(targets: &[(String, &str, &Path)]) -> HashMap<String, u64> {
+    let mut requested: HashMap<&'static str, Vec<&str>> = HashMap::new();
+
+    for (_, name, path) in targets {
+        requested.entry(flatpak_scope(path)).or_default().push(name);
+    }
+
+    let mut sizes = HashMap::new();
+
+    for (scope, names) in requested {
+        let Some(output) = command_stdout(
+            "flatpak",
+            &["list", "--app", "--columns=application,size", scope],
+        ) else {
+            continue;
+        };
+        let parsed = parse_flatpak_sizes(&output);
+
+        for name in names {
+            if let Some(&size) = parsed.get(name) {
+                sizes.insert(format!("{scope}\t{name}"), size);
+            }
+        }
+    }
+
+    sizes
 }
 
 fn chunked_sizes(
@@ -204,7 +249,7 @@ fn chunked_sizes(
         let args = args_for(chunk);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
-        let Some(output) = command_stdout_any(program, &args) else {
+        let Some(output) = command_stdout_partial(program, &args) else {
             continue;
         };
 
@@ -240,63 +285,139 @@ fn rpm_args(packages: &[&str]) -> Vec<String> {
     args
 }
 
+fn insert_size(map: &mut HashMap<String, Option<u64>>, name: String, size: u64) {
+    match map.entry(name) {
+        Entry::Vacant(slot) => {
+            slot.insert(Some(size));
+        }
+        Entry::Occupied(mut slot) => match slot.get() {
+            Some(existing) if *existing == size => {}
+            _ => {
+                slot.insert(None);
+            }
+        },
+    }
+}
+
+fn finish_sizes(map: HashMap<String, Option<u64>>) -> HashMap<String, u64> {
+    map.into_iter()
+        .filter_map(|(name, size)| size.map(|size| (name, size)))
+        .collect()
+}
+
 fn parse_pacman_sizes(output: &str) -> HashMap<String, u64> {
     let mut sizes = HashMap::new();
-    let mut name: Option<&str> = None;
+    let mut name: Option<String> = None;
+    let mut installed: Option<u64> = None;
+    let mut malformed = false;
 
-    for line in output.lines() {
+    for line in output.lines().chain(iter::once("")) {
+        if line.trim().is_empty() {
+            if !malformed && let (Some(name), Some(size)) = (name.take(), installed.take()) {
+                insert_size(&mut sizes, name, size);
+            }
+
+            name = None;
+            installed = None;
+            malformed = false;
+            continue;
+        }
+
         let Some((key, value)) = line.split_once(':') else {
             continue;
         };
 
         match key.trim() {
-            "Name" => name = Some(value.trim()),
+            "Name" => {
+                let value = value.trim();
+
+                if name.is_some() || !valid_package_name(PackageManager::Pacman, value) {
+                    malformed = true;
+                } else {
+                    name = Some(value.to_string());
+                }
+            }
             "Installed Size" => {
-                if let (Some(name), Some(size)) = (name, parse_size(value.trim())) {
-                    sizes.insert(name.to_string(), size);
+                if installed.is_some() {
+                    malformed = true;
+                } else {
+                    match parse_size(value.trim()) {
+                        Some(size) => installed = Some(size),
+                        None => malformed = true,
+                    }
                 }
             }
             _ => {}
         }
     }
 
-    sizes
+    finish_sizes(sizes)
 }
 
 fn parse_apt_sizes(output: &str) -> HashMap<String, u64> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let (name, kib) = line.split_once('\t')?;
-            let size = kib.trim().parse::<u64>().ok()?.saturating_mul(1024);
+    let mut sizes = HashMap::new();
 
-            Some((name.trim().to_string(), size))
-        })
-        .collect()
+    for line in output.lines() {
+        let Some((name, kib)) = line.split_once('\t') else {
+            continue;
+        };
+
+        if kib.contains('\t') || !valid_package_name(PackageManager::Apt, name) {
+            continue;
+        }
+
+        let Some(size) = parse_u64(kib).and_then(|value| value.checked_mul(1024)) else {
+            continue;
+        };
+
+        insert_size(&mut sizes, name.to_string(), size);
+    }
+
+    finish_sizes(sizes)
 }
 
 fn parse_rpm_sizes(output: &str) -> HashMap<String, u64> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let (name, size) = line.split_once('\t')?;
-            let size = size.trim().parse::<u64>().ok()?;
+    let mut sizes = HashMap::new();
 
-            Some((name.trim().to_string(), size))
-        })
-        .collect()
+    for line in output.lines() {
+        let Some((name, size)) = line.split_once('\t') else {
+            continue;
+        };
+
+        if size.contains('\t') || !valid_package_name(PackageManager::Dnf, name) {
+            continue;
+        }
+
+        let Some(size) = parse_u64(size) else {
+            continue;
+        };
+
+        insert_size(&mut sizes, name.to_string(), size);
+    }
+
+    finish_sizes(sizes)
 }
 
 fn parse_flatpak_sizes(output: &str) -> HashMap<String, u64> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let (name, size) = line.split_once('\t')?;
-            let size = parse_size(size.trim())?;
+    let mut sizes = HashMap::new();
 
-            Some((name.trim().to_string(), size))
-        })
-        .collect()
+    for line in output.lines() {
+        let Some((name, size)) = line.split_once('\t') else {
+            continue;
+        };
+
+        if size.contains('\t') || !valid_package_name(PackageManager::Flatpak, name) {
+            continue;
+        }
+
+        let Some(size) = parse_size(size) else {
+            continue;
+        };
+
+        insert_size(&mut sizes, name.to_string(), size);
+    }
+
+    finish_sizes(sizes)
 }
 
 #[cfg(test)]
@@ -312,27 +433,38 @@ mod tests {
         parse_pacman_sizes, parse_rpm_sizes,
     };
     use crate::desktop::DesktopEntry;
+    use crate::desktop::discovery::home_dir;
     use crate::desktop::source::{PackageManager, Source};
 
     #[test]
     fn parses_pacman_sizes() {
-        let output = "Name            : metrolist\nInstalled Size  : 12.50 MiB\n\nName            : vim\nInstalled Size  : 4.00 MiB\n";
+        let output = include_str!("../../tests/fixtures/pacman_sizes.txt");
         let sizes = parse_pacman_sizes(output);
 
-        assert_eq!(sizes.get("metrolist"), Some(&13_107_200));
-        assert_eq!(sizes.get("vim"), Some(&4_194_304));
+        assert_eq!(sizes.get("pacman"), Some(&5_284_823));
+        assert_eq!(sizes.get("coreutils"), Some(&18_517_852));
+        assert_eq!(
+            parse_pacman_sizes("Name : broken\nInstalled Size : nope\n").len(),
+            0
+        );
     }
 
     #[test]
     fn parses_apt_rpm_and_flatpak_sizes() {
-        let apt = parse_apt_sizes("vim\t1024\nbroken\t-\n");
-        assert_eq!(apt.get("vim"), Some(&1_048_576));
+        let apt = parse_apt_sizes(include_str!("../../tests/fixtures/apt_sizes.txt"));
+        assert_eq!(apt.get("coreutils"), Some(&18_899_968));
+        assert_eq!(parse_apt_sizes("vim\t1024\nbroken\t-\n").len(), 1);
 
-        let rpm = parse_rpm_sizes("bash\t2048\n");
-        assert_eq!(rpm.get("bash"), Some(&2048));
+        let rpm = parse_rpm_sizes(include_str!("../../tests/fixtures/rpm_sizes.txt"));
+        assert_eq!(rpm.get("coreutils"), Some(&6_168_509));
+        assert_eq!(rpm.get("bash"), Some(&8_865_529));
 
-        let flatpak = parse_flatpak_sizes("org.example.App\t17.8 MB\n");
-        assert_eq!(flatpak.get("org.example.App"), Some(&17_800_000));
+        let flatpak = parse_flatpak_sizes(include_str!("../../tests/fixtures/flatpak_list.txt"));
+        assert_eq!(flatpak.get("org.vinegarhq.Sober"), Some(&17_800_000));
+        assert_eq!(
+            parse_flatpak_sizes("org.example.App\tnot-a-size\n").len(),
+            0
+        );
     }
 
     #[test]
@@ -395,5 +527,61 @@ mod tests {
 
         assert_eq!(refreshed.get(&package), Some(&200));
         assert_eq!(calls.get(), 2);
+    }
+
+    #[test]
+    fn caches_flatpak_sizes_per_scope() {
+        let app = |path: &str| DesktopEntry {
+            path: PathBuf::from(path),
+            id: "sober".to_string(),
+            name: Some("Sober".to_string()),
+            generic_name: None,
+            comment: None,
+            categories: Vec::new(),
+            keywords: Vec::new(),
+            is_hidden: false,
+            no_display: false,
+            only_show_in: Vec::new(),
+            not_show_in: Vec::new(),
+            icon: None,
+            exec: None,
+            try_exec: None,
+            source: Source::Package(PackageManager::Flatpak),
+            package_name: Some("org.vinegarhq.Sober".to_string()),
+            kind: "flatpak".to_string(),
+            overrides: Vec::new(),
+        };
+        let system = app("/var/lib/flatpak/exports/share/applications/org.vinegarhq.Sober.desktop");
+        let user_path = home_dir()
+            .unwrap()
+            .join(".local/share/flatpak/exports/share/applications/org.vinegarhq.Sober.desktop");
+        let user = app(&user_path.to_string_lossy());
+        let apps = vec![&system, &user];
+        let mut query = |_: PackageManager, apps: &[&DesktopEntry]| {
+            apps.iter()
+                .map(|app| {
+                    let key = format!(
+                        "{}\t{}",
+                        crate::desktop::source::flatpak_scope(&app.path),
+                        app.package_name.as_deref().unwrap_or_default()
+                    );
+                    let size = if crate::desktop::source::flatpak_scope(&app.path) == "--system" {
+                        100
+                    } else {
+                        200
+                    };
+                    (key, size)
+                })
+                .collect()
+        };
+        let sizes = package_sizes_cached_with(
+            PackageManager::Flatpak,
+            &apps,
+            SystemTime::now() + Duration::from_secs(1000),
+            &mut query,
+        );
+
+        assert_eq!(sizes.get("--system\torg.vinegarhq.Sober"), Some(&100));
+        assert_eq!(sizes.get("--user\torg.vinegarhq.Sober"), Some(&200));
     }
 }

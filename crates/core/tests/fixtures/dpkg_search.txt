@@ -1,0 +1,4 @@
+local diversion from: /usr/bin/man
+local diversion to: /usr/bin/man.REAL
+coreutils: /usr/bin/ls
+gzip: /usr/bin/zcat

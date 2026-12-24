@@ -68,10 +68,92 @@ pub fn parse_desktop_entry_content(path: &Path, content: &str) -> Option<Desktop
     })
 }
 
+/// Reads a key from the `[Desktop Entry]` group of a .desktop file.
+///
+/// Action groups are ignored. Returns `None` when the key is missing, empty, or
+/// repeated with conflicting values.
+#[must_use]
+pub fn desktop_entry_key(content: &str, key: &str) -> Option<String> {
+    let mut group = "";
+    let mut value: Option<&str> = None;
+
+    for raw in content.lines() {
+        let line = raw.trim();
+
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            group = name;
+            continue;
+        }
+
+        if group != "Desktop Entry" {
+            continue;
+        }
+
+        let Some((name, raw_value)) = line.split_once('=') else {
+            continue;
+        };
+
+        if name.trim() != key {
+            continue;
+        }
+
+        let candidate = raw_value.trim();
+
+        match value {
+            None => value = Some(candidate),
+            Some(previous) if previous == candidate => {}
+            Some(_) => return None,
+        }
+    }
+
+    value.filter(|value| !value.is_empty()).map(str::to_string)
+}
+
 /// Parses a .desktop file into the applist entry model.
 #[must_use]
 pub fn parse_desktop_entry(path: &Path) -> Option<DesktopEntry> {
     let content = fs::read_to_string(path).ok()?;
 
     parse_desktop_entry_content(path, &content)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::absolute_paths)]
+
+    use super::desktop_entry_key;
+
+    #[test]
+    fn reads_extension_keys_only_from_desktop_entry_group() {
+        let snap = include_str!("../../tests/fixtures/desktop_snap.desktop");
+        let flatpak = include_str!("../../tests/fixtures/desktop_flatpak.desktop");
+
+        assert_eq!(
+            desktop_entry_key(snap, "X-SnapInstanceName").as_deref(),
+            Some("steam_beta")
+        );
+        assert_eq!(
+            desktop_entry_key(snap, "X-SnapAppName").as_deref(),
+            Some("steam")
+        );
+        assert_eq!(
+            desktop_entry_key(flatpak, "X-Flatpak").as_deref(),
+            Some("org.vinegarhq.Sober")
+        );
+        assert_eq!(desktop_entry_key(snap, "X-Flatpak"), None);
+    }
+
+    #[test]
+    fn rejects_conflicting_duplicate_keys() {
+        let content = "[Desktop Entry]\nX-Flatpak=org.example.One\nX-Flatpak=org.example.Two\n";
+
+        assert_eq!(desktop_entry_key(content, "X-Flatpak"), None);
+    }
 }

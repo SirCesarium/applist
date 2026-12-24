@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Sober
+X-Flatpak=org.vinegarhq.Sober
+Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 org.vinegarhq.Sober
+Type=Application
+
+[Desktop Action new-window]
+Name=New Window
+X-Flatpak=org.example.Decoy
+Exec=/usr/bin/flatpak run org.vinegarhq.Sober

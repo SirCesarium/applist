@@ -21,7 +21,12 @@ pub(crate) fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
     String::from_utf8(output.stdout).ok()
 }
 
-pub(crate) fn command_stdout_any(program: &str, args: &[&str]) -> Option<String> {
+/// Runs a batched query and decodes stdout even when the command exits non-zero.
+///
+/// Package managers may report per-target failures on stderr while still printing
+/// valid results for the remaining targets. Callers must validate stdout strictly so
+/// partial failures stay isolated and malformed output is rejected.
+pub(crate) fn command_stdout_partial(program: &str, args: &[&str]) -> Option<String> {
     let output = command_output(program, args).ok()?;
 
     String::from_utf8(output.stdout).ok()

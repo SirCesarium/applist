@@ -1,0 +1,3 @@
+bash-interactive-5.3p20  /nix/store/wjs5vnkw1kxr0c76ncrmsr5sjsgz1iwi-bash-interactive-5.3p20
+coreutils-full-9.12      /nix/store/xrb636k3qhq1zp44466r4ira4hz8wirg-coreutils-full-9.12
+curl-8.23.0              /nix/store/n1x7cnacjhcccdpy1n6dggk3nria3v27-curl-8.23.0

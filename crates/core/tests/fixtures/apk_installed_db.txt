@@ -1,0 +1,33 @@
+C:Q1KfmXSO6h/+AfcLNAJNxFxG0hH40=
+P:alpine-baselayout
+V:3.7.0-r0
+A:x86_64
+S:8237
+I:6441
+T:Alpine base dir structure and init scripts
+U:https://git.alpinelinux.org/cgit/aports/tree/main/alpine-baselayout
+L:GPL-2.0-only
+F:etc
+R:passwd
+
+C:Q1abc=
+P:busybox
+V:1.37.0-r20
+A:x86_64
+S:506116
+I:817380
+T:Size optimized toolbox of many common UNIX utilities
+U:https://busybox.net/
+L:GPL-2.0-only
+F:bin
+R:busybox
+
+C:Q1def=
+P:busybox-binsh
+V:1.37.0-r20
+A:x86_64
+S:0
+I:0
+T:sh symlink to busybox
+F:bin
+R:sh

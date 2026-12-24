@@ -1,0 +1,2 @@
+xbps-0.59.1_5: /usr/bin/xbps-query (regular file)
+zlib-1.2.11_4: /usr/lib/libz.so.1 -> /usr/lib/libz.so.1.2.11 (link)

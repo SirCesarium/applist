@@ -204,23 +204,59 @@ impl<'de> Deserialize<'de> for Source {
     }
 }
 
+fn unquote_os_release(value: &str) -> Option<String> {
+    let value = value.trim();
+
+    if value.is_empty() {
+        return None;
+    }
+
+    if let Some(quoted) = value.strip_prefix('"') {
+        let quoted = quoted.strip_suffix('"')?;
+        let mut unescaped = String::new();
+        let mut chars = quoted.chars();
+
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                unescaped.push(chars.next()?);
+            } else {
+                unescaped.push(ch);
+            }
+        }
+
+        return Some(unescaped);
+    }
+
+    if let Some(quoted) = value.strip_prefix('\'') {
+        return quoted.strip_suffix('\'').map(str::to_string);
+    }
+
+    (!value.contains(['"', '\''])).then(|| value.to_string())
+}
+
 fn parse_os_release_ids(content: &str) -> Vec<String> {
     let mut ids = Vec::new();
 
     for line in content.lines() {
+        let line = line.trim();
+
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
 
-        if key != "ID" && key != "ID_LIKE" {
+        if key.trim() != "ID" && key.trim() != "ID_LIKE" {
             continue;
         }
 
-        let value = value
-            .trim_matches(|ch| ch == '"' || ch == '\'')
-            .to_lowercase();
+        let Some(value) = unquote_os_release(value) else {
+            continue;
+        };
 
-        ids.extend(value.split_whitespace().map(str::to_string));
+        ids.extend(value.to_lowercase().split_whitespace().map(str::to_string));
     }
 
     ids
@@ -352,17 +388,24 @@ fn source_for_path_in(
     Source::Unknown
 }
 
-/// Returns the Flatpak installation scope flag for a desktop entry path.
-pub(crate) fn flatpak_scope(path: &Path) -> &'static str {
-    let user_data = data_home().is_some_and(|root| path.starts_with(root.join("flatpak")));
-    let user_home =
-        home_dir().is_some_and(|root| path.starts_with(root.join(".local/share/flatpak")));
+fn flatpak_scope_for_path(
+    path: &Path,
+    home: Option<&Path>,
+    data_home: Option<&Path>,
+) -> &'static str {
+    let user_data = data_home.is_some_and(|root| path.starts_with(root.join("flatpak")));
+    let user_home = home.is_some_and(|root| path.starts_with(root.join(".local/share/flatpak")));
 
     if user_data || user_home {
         "--user"
     } else {
         "--system"
     }
+}
+
+/// Returns the Flatpak installation scope flag for a desktop entry path.
+pub(crate) fn flatpak_scope(path: &Path) -> &'static str {
+    flatpak_scope_for_path(path, home_dir().as_deref(), data_home().as_deref())
 }
 
 #[cfg(test)]
@@ -372,7 +415,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        PackageManager, Source, package_manager_for_ids, parse_os_release_ids, source_for_path_in,
+        PackageManager, Source, flatpak_scope_for_path, package_manager_for_ids,
+        parse_os_release_ids, source_for_path_in,
     };
 
     #[test]
@@ -400,6 +444,42 @@ mod tests {
 
         assert_eq!(ids, ["opensuse-tumbleweed", "opensuse", "suse"]);
         assert_eq!(package_manager_for_ids(&ids), Some(PackageManager::Zypper));
+
+        let noisy = "# comment\nID=\"alpine\"\nID_LIKE='gentoo funtoo'\nINVALID\n";
+        let ids = parse_os_release_ids(noisy);
+
+        assert_eq!(ids, ["alpine", "gentoo", "funtoo"]);
+    }
+
+    #[test]
+    fn resolves_flatpak_scope_from_path() {
+        let home = Path::new("/home/user");
+        let data_home = Path::new("/home/user/.local/share");
+
+        assert_eq!(
+            flatpak_scope_for_path(
+                Path::new("/home/user/.local/share/flatpak/exports/share/applications/app.desktop"),
+                Some(home),
+                Some(data_home),
+            ),
+            "--user"
+        );
+        assert_eq!(
+            flatpak_scope_for_path(
+                Path::new("/var/lib/flatpak/exports/share/applications/app.desktop"),
+                Some(home),
+                Some(data_home),
+            ),
+            "--system"
+        );
+        assert_eq!(
+            flatpak_scope_for_path(
+                Path::new("/home/user/.local/share/flatpakx/app.desktop"),
+                Some(home),
+                Some(data_home),
+            ),
+            "--system"
+        );
     }
 
     #[test]
